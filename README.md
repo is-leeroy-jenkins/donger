@@ -298,7 +298,7 @@ xAI-hosted files and Collections persist according to the xAI account and API li
 
 ## Department of War Guidance
 
-- Support for DoD-specific budget formulation, execution, audit, and compliance analysis.\
+- Support for DoD-specific budget formulation, execution, audit, and compliance analysis.
 
 - [![HuggingFace](https://huggingface.co/datasets/huggingface/badges/resolve/main/model-on-hf-sm.svg)](https://huggingface.co/leeroy-jankins/datasets)
 
