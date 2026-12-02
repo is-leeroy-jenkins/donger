@@ -31,14 +31,11 @@ python -m pip install donger-py
 donger
 ```
 
-`donger` opens the tabless Windows WebView2 window by default.
-`donger-browser` opens standard browser mode, including on other platforms.
-Python 3.11–3.12 is required. Windows requires Edge WebView2 Runtime.
-The distribution is `donger-py`; the import is `donger`.
+
 See [installation](resources/installation.md) and
 [PyPI publishing](resources/pypi-release.md).
 
-Donger is a xAI Grok-powered, multimodal application written in Python for data, financial
+The Donger is a xAI Grok-powered, multimodal application written in Python for data, financial
 and policy analysis. It combines conversational ai and structured text
 generation, image and audio workflows, document-grounded question answering,
 file analysis and Collection management, prompt engineering, and SQLite-based data administration in one
