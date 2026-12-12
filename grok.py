@@ -509,6 +509,9 @@ class Chat( Grok ):
 				
 				if self.tool_name == 'code_execution':
 					self.tool_objects.append( code_execution( ) )
+					continue
+
+				throw_if( f'Unsupported tool: {self.tool_name}', None )
 			
 			return self.tool_objects
 		except Exception as e:
@@ -548,7 +551,7 @@ class Chat( Grok ):
 			if not isinstance( self.response_format, str ):
 				return self.response_format
 			
-			self.format_name = self.response_format.strip( ).lower( )
+			self.format_name = self.response_format
 			if not self.format_name:
 				return None
 			
@@ -758,7 +761,7 @@ class Chat( Grok ):
 			if self.response is None:
 				return self.output_text
 			
-			self.response_content = getattr( self.response, 'content', '', )
+			self.response_content = self.response.content
 			if self.response_content:
 				self.output_text = self.response_content
 			
@@ -868,12 +871,10 @@ class Chat( Grok ):
 				self.response = None
 				for response, chunk in self.chat.stream( ):
 					self.response = response
-					self.chunk_content = getattr( chunk, 'content', '', )
+					self.chunk_content = chunk.content
 					
 					if not self.chunk_content:
 						continue
-					
-					self.chunk_content = str( self.chunk_content )
 					self.parts.append( self.chunk_content )
 					if self.stream_handler is not None:
 						self.stream_handler( self.chunk_content )
@@ -883,13 +884,13 @@ class Chat( Grok ):
 					self.output_text = self.get_output_text( )
 				
 				if self.response is not None:
-					self.previous_id = str( getattr( self.response, 'id', '', ) or '' )
+					self.previous_id = self.response.id or ''
 					self.previous_response_id = self.previous_id
 				
 				return self.output_text
 			
 			self.response = self.chat.sample( )
-			self.previous_id = str( getattr( self.response, 'id', '', ) or '' )
+			self.previous_id = self.response.id or ''
 			self.previous_response_id = self.previous_id
 			return self.get_output_text( )
 		except Exception as e:
@@ -919,7 +920,7 @@ class Chat( Grok ):
 			if self.response is None:
 				return None
 			
-			self.usage = getattr( self.response, 'usage', None, )
+			self.usage = self.response.usage
 			return self.usage
 		except Exception as e:
 			if isinstance( e, Error ):
@@ -1422,7 +1423,7 @@ class Images( Grok ):
 			self.chat = self.client.chat.create( model=self.model, )
 			self.chat.append( user( self.prompt, image( self.image_url, detail=self.detail, ), ) )
 			self.response = self.chat.sample( )
-			self.response_content = getattr( self.response, 'content', '', )
+			self.response_content = self.response.content
 			self.output_text = str( self.response_content or '' ).strip( )
 			throw_if( 'output_text', self.output_text )
 			return self.output_text
@@ -2101,7 +2102,7 @@ class Files( Grok ):
 			if self.response is None:
 				return self.output_text
 			
-			self.response_content = getattr( self.response, 'content', '', )
+			self.response_content = self.response.content
 			if self.response_content:
 				self.output_text = self.response_content
 			
@@ -2203,11 +2204,9 @@ class Files( Grok ):
 				self.response = None
 				for response, chunk in self.chat.stream( ):
 					self.response = response
-					self.chunk_content = getattr( chunk, 'content', '', )
+					self.chunk_content = chunk.content
 					if not self.chunk_content:
 						continue
-					
-					self.chunk_content = str( self.chunk_content )
 					self.parts.append( self.chunk_content )
 					
 					if self.stream_handler is not None:
@@ -2217,11 +2216,15 @@ class Files( Grok ):
 				
 				if not self.output_text:
 					self.output_text = self.get_output_text( )
+
+				if self.response is not None:
+					self.previous_id = self.response.id or ''
+					self.previous_response_id = self.previous_id
 				
 				return self.output_text
 			
 			self.response = self.chat.sample( )
-			self.previous_id = str( getattr( self.response, 'id', '', ) or '' )
+			self.previous_id = self.response.id or ''
 			self.previous_response_id = self.previous_id
 			return self.get_output_text( )
 		except Exception as e:
@@ -2588,14 +2591,15 @@ class TTS( Grok ):
 		try:
 			throw_if( 'response', self.response )
 			self.audio = b''
+			self.result = { }
 			self.audio_timestamps = None
 			self.duration = 0.0
-			self.content_type = str( self.response.headers.get( 'Content-Type', '', ) )
+			self.content_type = self.response.headers.get( 'Content-Type', '' )
 			if 'application/json' in self.content_type.lower( ):
 				self.result = self.response.json( )
 				self.encoded_audio = self.result.get( 'audio', '', )
 				if self.encoded_audio:
-					self.audio = base64.b64decode( self.encoded_audio )
+					self.audio = base64.b64decode( self.encoded_audio, validate=True )
 				
 				self.audio_timestamps = self.result.get( 'audio_timestamps', None, )
 				self.duration = float( self.result.get( 'duration', 0.0, ) or 0.0 )
@@ -2666,6 +2670,9 @@ class TTS( Grok ):
 			self.audio_path = audio_path
 			self.with_timestamps = with_timestamps
 			
+			if self.filepath and self.audio_path and self.filepath != self.audio_path:
+				throw_if( 'Conflicting audio destinations', None )
+
 			if not self.filepath:
 				self.filepath = self.audio_path
 			
@@ -2924,6 +2931,9 @@ class Translation( Grok ):
 			if not self.mime_type:
 				self.mime_type = self.get_mime_type( self.audio_path )
 			
+			if self.text_format:
+				throw_if( 'source_language', self.source_language )
+
 			self.params = [ ('format', str( self.text_format ).lower( ),), ]
 			if self.source_language:
 				self.params.append( ('language', self.source_language,) )
@@ -2973,7 +2983,7 @@ class Translation( Grok ):
 			if self.response is None:
 				return self.translation
 			
-			self.response_content = getattr( self.response, 'content', '', )
+			self.response_content = self.response.content
 			if self.response_content:
 				self.translation = self.response_content
 			
@@ -3272,7 +3282,7 @@ class Transcription( Grok ):
 					timeout=self.timeout, )
 			
 			self.response.raise_for_status( )
-			self.content_type = str( self.response.headers.get( 'Content-Type', '', ) )
+			self.content_type = self.response.headers.get( 'Content-Type', '' )
 			
 			if 'application/json' in self.content_type.lower( ):
 				self.result = self.response.json( )
@@ -3586,8 +3596,7 @@ class Collections( Grok ):
 		try:
 			throw_if( 'store_id', store_id )
 			self.store_id = store_id
-			self.collection_id = str(
-				self.collections.get( self.store_id, self.store_id, ) ).strip( )
+			self.collection_id = self.collections.get( self.store_id, self.store_id )
 			throw_if( 'collection_id', self.collection_id, )
 			return self.collection_id
 		except Exception as e:
@@ -3822,7 +3831,7 @@ class Collections( Grok ):
 		try:
 			throw_if( 'response', response )
 			self.response = response
-			self.output_text = getattr( self.response, 'content', '', )
+			self.output_text = self.response.content
 			
 			if self.output_text:
 				return str( self.output_text ).strip( )
