@@ -68,7 +68,7 @@ def encode_image( image_path: str ) -> str:
 	with open( image_path, "rb" ) as image_file:
 		return base64.b64encode( image_file.read( ) ).decode( 'utf-8' )
 
-def throw_if( name: str, value: object ) -> None:
+def throw_if( name: str, value: object, condition: bool=False ) -> None:
 	"""Throw if.
 	
 	Purpose:
@@ -79,10 +79,14 @@ def throw_if( name: str, value: object ) -> None:
 	
 	Args:
 	    name (str): Name value used by the operation.
-	    value (object): Value value used by the operation.
+	    value (object): Value used by the operation.
+	    condition (bool): Additional domain constraint violation. Defaults to False.
 	
 	Returns:
 	    None: This function performs its work through side effects and does not return a value."""
+	if condition:
+		raise ValueError( f'Invalid argument: {name}.' )
+
 	if value is None:
 		raise ValueError( f'Argument "{name}" cannot be None.' )
 	
@@ -507,7 +511,7 @@ class Chat( Grok ):
 					self.tool_objects.append( code_execution( ) )
 					continue
 
-				throw_if( f'Unsupported tool: {self.tool_name}', None )
+				throw_if( f'Unsupported tool: {self.tool_name}', self.tool_name, condition=True )
 			
 			return self.tool_objects
 		except Exception as e:
@@ -562,7 +566,7 @@ class Chat( Grok ):
 				
 				return { 'type': 'json_schema', 'json_schema': self.response_schema, }
 			
-			throw_if( f'Unsupported response format: {self.format_name}', None )
+			throw_if( f'Unsupported response format: {self.format_name}', self.format_name, condition=True )
 		except Exception as e:
 			if isinstance( e, Error ):
 				raise
@@ -1897,9 +1901,7 @@ class Files( Grok ):
 			Error: Re-raised after the exception is logged.
 		"""
 		try:
-			self.limit = limit
-			self.pagination_token = pagination_token
-			return self.list( self.limit, self.pagination_token, )
+			return self.list( limit, pagination_token )
 		except Exception as e:
 			if isinstance( e, Error ):
 				raise
@@ -1997,8 +1999,7 @@ class Files( Grok ):
 			Error: Re-raised after the exception is logged.
 		"""
 		try:
-			self.file_id = file_id
-			return self.extract( self.file_id )
+			return self.extract( file_id )
 		except Exception as e:
 			if isinstance( e, Error ):
 				raise
@@ -2026,8 +2027,7 @@ class Files( Grok ):
 			Error: Re-raised after the exception is logged.
 		"""
 		try:
-			self.file_id = file_id
-			return self.extract( self.file_id )
+			return self.extract( file_id )
 		except Exception as e:
 			if isinstance( e, Error ):
 				raise
@@ -2552,17 +2552,17 @@ class TTS( Grok ):
 				self.output_format_payload = { 'codec': self.codec, }
 			
 			if self.codec not in self.format_options:
-				throw_if( 'Unsupported codec', None )
+				throw_if( 'Unsupported codec', self.codec, condition=True )
 
 			if self.sample_rate not in self.sample_rate_options:
-				throw_if( 'Unsupported sample rate', None )
+				throw_if( 'Unsupported sample rate', self.sample_rate, condition=True )
 
 			self.output_format_payload[ 'codec' ] = self.codec
 			self.output_format_payload[ 'sample_rate' ] = self.sample_rate
 			
 			if self.codec == 'mp3':
 				if self.bit_rate not in self.bit_rate_options:
-					throw_if( 'Unsupported MP3 bitrate', None )
+					throw_if( 'Unsupported MP3 bitrate', self.bit_rate, condition=True )
 
 				self.output_format_payload[ 'bit_rate' ] = self.bit_rate
 			else:
@@ -2662,7 +2662,11 @@ class TTS( Grok ):
 			Error: Re-raised after the exception is logged.
 		"""
 		try:
-			throw_if( 'text', text )
+			throw_if( 'text', text, condition=not isinstance( text, str ) or len( text ) > 60000 )
+			throw_if( 'speed', speed, condition=type( speed ) not in ( int, float ) or not 0.7 <= speed <= 1.5 )
+			throw_if( 'optimize_streaming_latency', optimize_streaming_latency, condition=type( optimize_streaming_latency ) is not int or optimize_streaming_latency not in ( 0, 1, 2 ) )
+			throw_if( 'text_normalization', text_normalization, condition=type( text_normalization ) is not bool )
+			throw_if( 'with_timestamps', with_timestamps, condition=type( with_timestamps ) is not bool )
 			self.text = text
 			self.language = language
 			self.voice_id = voice_id
@@ -2677,7 +2681,7 @@ class TTS( Grok ):
 			self.with_timestamps = with_timestamps
 			
 			if self.filepath and self.audio_path and self.filepath != self.audio_path:
-				throw_if( 'Conflicting audio destinations', None )
+				throw_if( 'Conflicting audio destinations', self.filepath, condition=True )
 
 			if not self.filepath:
 				self.filepath = self.audio_path
