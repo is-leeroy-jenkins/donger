@@ -181,7 +181,7 @@ def get_text( name: str, default: str ) -> str:
 # ----------------- CONSTANTS -------------------
 
 XAI_BASE_URL = 'https://api.x.ai/v1'
-XAI_MANAGEMENT_BASE_URL = os.getenv( 'XAI_MANAGEMENT_BASE_URL' )
+XAI_MANAGEMENT_BASE_URL = os.getenv( 'XAI_MANAGEMENT_BASE_URL' ) or 'https://management-api.x.ai/v1'
 GOLD_DIVIDER = "<div style='height:2px;align:left;background:#FFCC01;margin:30px 0px 30px 0px;'></div>"
 APP_TITLE = 'Donger'
 APP_SUBTITLE = 'A multi-modal AI based on Grok'
