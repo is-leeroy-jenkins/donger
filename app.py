@@ -10775,7 +10775,7 @@ elif mode == 'Collections':
 						if not local_path:
 							raise ValueError( 'Select a document before uploading.' )
 						
-						result = files.upload( path=local_path )
+						result = files.upload( file_path=local_path )
 						normalized_result = normalize_storage_object( result )
 						document_id = str( normalized_result.get( 'id' ) or getattr( result, 'id',
 							'' ) or '' ).strip( )
