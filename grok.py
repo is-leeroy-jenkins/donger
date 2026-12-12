@@ -474,15 +474,15 @@ class Chat( Grok ):
 			self.tool_objects = [ ]
 			for selected_tool in self.tools:
 				if isinstance( selected_tool, str ):
-					self.tool_name = selected_tool.strip( )
+					self.tool_name = selected_tool
 				elif isinstance( selected_tool, dict ):
-					self.tool_name = str( selected_tool.get( 'type', '', ) ).strip( )
+					self.tool_name = selected_tool.get( 'type', '' )
 				else:
 					self.tool_objects.append( selected_tool )
 					continue
 				
 				if not self.tool_name:
-					continue
+					throw_if( 'tool_name', self.tool_name )
 				
 				if self.tool_name == 'web_search':
 					if self.allowed_domains:
@@ -574,7 +574,7 @@ class Chat( Grok ):
 			Logger( ).write( exception )
 			raise exception
 	
-	def build_chat( self, model: str, temperature: Optional[ float ] = None, top_p: float = 0.0,
+	def build_chat( self, model: str, temperature: Optional[ float ] = None, top_p: Optional[ float ] = None,
 		frequency: float = 0.0, presence: float = 0.0, max_tokens: int = 0,
 		stops: Optional[ List[ str ] ] = None, store: bool = False,
 		include: Optional[ List[ str ] ] = None, tools: Optional[ List[ Any ] ] = None,
@@ -639,7 +639,7 @@ class Chat( Grok ):
 			if self.temperature is not None:
 				self.chat_values[ 'temperature' ] = (self.temperature)
 			
-			if self.top_percent > 0:
+			if self.top_percent is not None:
 				self.chat_values[ 'top_p' ] = (self.top_percent)
 			
 			if self.frequency_penalty != 0:
@@ -774,7 +774,7 @@ class Chat( Grok ):
 			raise exception
 	
 	def generate_text( self, prompt: str, model: str, temperature: Optional[ float ] = None, format: Any = None,
-		top_p: float = 0.0, frequency: float = 0.0, presence: float = 0.0, max_tokens: int = 0,
+		top_p: Optional[ float ] = None, frequency: float = 0.0, presence: float = 0.0, max_tokens: int = 0,
 		stops: Optional[ List[ str ] ] = None, store: bool = False, stream: bool = False,
 		instruct: str = '', reasoning: str = '', include: Optional[ List[ str ] ] = None,
 		tools: Optional[ List[ Any ] ] = None, allowed_domains: Optional[ List[ str ] ] = None,
@@ -985,7 +985,7 @@ class Images( Grok ):
 	output: Any
 	output_text: str
 	
-	def __init__( self, model: str = 'grok-imagine-image-quality' ) -> None:
+	def __init__( self, model: str = 'grok-imagine-image' ) -> None:
 		"""Initialize instance.
 		
 		Purpose:
@@ -1029,7 +1029,7 @@ class Images( Grok ):
 		Returns:
 			List[str]: Supported Grok image model identifiers.
 		"""
-		return [ 'grok-imagine-image-quality', 'grok-imagine-image', ]
+		return [ 'grok-imagine-image', ]
 	
 	@property
 	def analysis_model_options( self ) -> List[ str ]:
@@ -2115,7 +2115,7 @@ class Files( Grok ):
 			raise exception
 	
 	def summarize( self, file_id: str, prompt: str, model: str, instruct: str = '',
-		temperature: Optional[ float ] = None, top_p: float = 0.0, frequency: float = 0.0, presence: float=0.0,
+		temperature: Optional[ float ] = None, top_p: Optional[ float ] = None, frequency: float = 0.0, presence: float=0.0,
 		max_tokens: int = 0, store: bool = False, stream: bool = False,
 		include: Optional[ List[ str ] ] = None, previous_id: str = '',
 		stream_handler: Any = None ) -> str:
@@ -2170,7 +2170,7 @@ class Files( Grok ):
 			if self.temperature is not None:
 				self.chat_values[ 'temperature' ] = (self.temperature)
 			
-			if self.top_percent > 0:
+			if self.top_percent is not None:
 				self.chat_values[ 'top_p' ] = (self.top_percent)
 			
 			if self.frequency_penalty != 0:
@@ -2235,7 +2235,7 @@ class Files( Grok ):
 			raise exception
 	
 	def search( self, file_id: str, query: str, model: str, instruct: str = '',
-		temperature: Optional[ float ] = None, top_p: float = 0.0, frequency: float=0.0, presence: float=0.0,
+		temperature: Optional[ float ] = None, top_p: Optional[ float ] = None, frequency: float=0.0, presence: float=0.0,
 		max_tokens: int = 0, store: bool = False, stream: bool = False,
 		include: Optional[ List[ str ] ] = None, previous_id: str = '',
 		stream_handler: Any = None ) -> str:
@@ -3499,7 +3499,6 @@ class Collections( Grok ):
 			None: This method initializes object state.
 		"""
 		super( ).__init__( )
-		self.api_key = cfg.XAI_API_KEY
 		self.management_key = cfg.XAI_MANAGEMENT_KEY
 		self.management_base_url = cfg.XAI_MANAGEMENT_BASE_URL
 		self.timeout = 3600
