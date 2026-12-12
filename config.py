@@ -529,3 +529,6 @@ IMAGE_QUALITY = r'''Optional. The quality of the image that will be generated: '
 IMAGE_DETAIL = r'''The detail parameter tells the model what level of detail to use when processing
 		and understanding the image (low, high, or auto to let the model decide). If you skip the
 		parameter, the model will use auto.'''
+
+# Optional configured xAI document mappings.
+GROK_DOCUMENTS = { }
