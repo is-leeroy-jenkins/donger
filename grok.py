@@ -41,16 +41,12 @@
   </summary>
   ******************************************************************************************
 '''
-import os
 import base64
 import requests
 from pathlib import Path
 from typing import Any, List, Optional, Dict, Union
-from google.genai.types import ListFilesResponse
 import config as cfg
 from boogr import Error, Logger
-from openai import OpenAI
-from xai_sdk.aio.image import ImageResponse
 from xai_sdk import Client
 from xai_sdk.tools import web_search, x_search, collections_search, code_execution
 from xai_sdk.chat import user, system, image, file
@@ -319,7 +315,7 @@ class Chat( Grok ):
 		self.chat_values = { }
 		self.parts = [ ]
 		self.collections = cfg.GROK_COLLECTIONS.copy( )
-		self.files = getattr( cfg, 'GROK_DOCUMENTS', { }, )
+		self.files = cfg.GROK_DOCUMENTS.copy( )
 	
 	@property
 	def model_options( self ) -> List[ str ]:
@@ -566,7 +562,7 @@ class Chat( Grok ):
 				
 				return { 'type': 'json_schema', 'json_schema': self.response_schema, }
 			
-			return None
+			throw_if( f'Unsupported response format: {self.format_name}', None )
 		except Exception as e:
 			if isinstance( e, Error ):
 				raise
@@ -578,7 +574,7 @@ class Chat( Grok ):
 			Logger( ).write( exception )
 			raise exception
 	
-	def build_chat( self, model: str, temperature: float = 0.0, top_p: float = 0.0,
+	def build_chat( self, model: str, temperature: Optional[ float ] = None, top_p: float = 0.0,
 		frequency: float = 0.0, presence: float = 0.0, max_tokens: int = 0,
 		stops: Optional[ List[ str ] ] = None, store: bool = False,
 		include: Optional[ List[ str ] ] = None, tools: Optional[ List[ Any ] ] = None,
@@ -777,7 +773,7 @@ class Chat( Grok ):
 			Logger( ).write( exception )
 			raise exception
 	
-	def generate_text( self, prompt: str, model: str, temperature: float = 0.0, format: Any = None,
+	def generate_text( self, prompt: str, model: str, temperature: Optional[ float ] = None, format: Any = None,
 		top_p: float = 0.0, frequency: float = 0.0, presence: float = 0.0, max_tokens: int = 0,
 		stops: Optional[ List[ str ] ] = None, store: bool = False, stream: bool = False,
 		instruct: str = '', reasoning: str = '', include: Optional[ List[ str ] ] = None,
@@ -1654,7 +1650,7 @@ class Files( Grok ):
 		self.metadata = { }
 		self.results = [ ]
 		self.parts = [ ]
-		self.documents = getattr( cfg, 'GROK_DOCUMENTS', { }, )
+		self.documents = cfg.GROK_DOCUMENTS.copy( )
 	
 	@property
 	def model_options( self ) -> List[ str ]:
@@ -2119,7 +2115,7 @@ class Files( Grok ):
 			raise exception
 	
 	def summarize( self, file_id: str, prompt: str, model: str, instruct: str = '',
-		temperature: float = 0.0, top_p: float = 0.0, frequency: float = 0.0, presence: float=0.0,
+		temperature: Optional[ float ] = None, top_p: float = 0.0, frequency: float = 0.0, presence: float=0.0,
 		max_tokens: int = 0, store: bool = False, stream: bool = False,
 		include: Optional[ List[ str ] ] = None, previous_id: str = '',
 		stream_handler: Any = None ) -> str:
@@ -2239,7 +2235,7 @@ class Files( Grok ):
 			raise exception
 	
 	def search( self, file_id: str, query: str, model: str, instruct: str = '',
-		temperature: float = 0.0, top_p: float = 0.0, frequency: float=0.0, presence: float=0.0,
+		temperature: Optional[ float ] = None, top_p: float = 0.0, frequency: float=0.0, presence: float=0.0,
 		max_tokens: int = 0, store: bool = False, stream: bool = False,
 		include: Optional[ List[ str ] ] = None, previous_id: str = '',
 		stream_handler: Any = None ) -> str:
@@ -2547,18 +2543,28 @@ class TTS( Grok ):
 			self.bit_rate = bit_rate
 			self.output_format_payload = { }
 			if isinstance( self.output_format, dict ):
-				self.output_format_payload = { key: value for key, value in
-					self.output_format.items( ) if value is not None and value != '' }
-				self.codec = str(
-					self.output_format_payload.get( 'codec', 'mp3', ) ).strip( ).lower( )
+				self.output_format_payload = self.output_format.copy( )
+				self.codec = self.output_format_payload.get( 'codec', 'mp3' )
+				self.sample_rate = self.output_format_payload.get( 'sample_rate', self.sample_rate )
+				self.bit_rate = self.output_format_payload.get( 'bit_rate', self.bit_rate )
 			else:
-				self.codec = str( self.output_format ).strip( ).lower( )
+				self.codec = self.output_format
 				self.output_format_payload = { 'codec': self.codec, }
 			
-			self.output_format_payload[ 'sample_rate' ] = (self.sample_rate)
+			if self.codec not in self.format_options:
+				throw_if( 'Unsupported codec', None )
+
+			if self.sample_rate not in self.sample_rate_options:
+				throw_if( 'Unsupported sample rate', None )
+
+			self.output_format_payload[ 'codec' ] = self.codec
+			self.output_format_payload[ 'sample_rate' ] = self.sample_rate
 			
 			if self.codec == 'mp3':
-				self.output_format_payload[ 'bit_rate' ] = (self.bit_rate)
+				if self.bit_rate not in self.bit_rate_options:
+					throw_if( 'Unsupported MP3 bitrate', None )
+
+				self.output_format_payload[ 'bit_rate' ] = self.bit_rate
 			else:
 				self.output_format_payload.pop( 'bit_rate', None, )
 			
@@ -3266,8 +3272,11 @@ class Transcription( Grok ):
 			if not self.mime_type:
 				self.mime_type = self.get_mime_type( self.audio_path )
 			
+			if self.text_format:
+				throw_if( 'language', self.language )
+
 			self.params = [ ('format', str( self.text_format ).lower( ),), ]
-			
+
 			if self.language:
 				self.params.append( ('language', self.language,) )
 			
@@ -3492,7 +3501,6 @@ class Collections( Grok ):
 		super( ).__init__( )
 		self.api_key = cfg.XAI_API_KEY
 		self.management_key = cfg.XAI_MANAGEMENT_KEY
-		self.base_url = getattr( cfg, 'XAI_BASE_URL', 'https://api.x.ai/v1', )
 		self.management_base_url = cfg.XAI_MANAGEMENT_BASE_URL
 		self.timeout = 3600
 		self.client = None
@@ -3525,7 +3533,7 @@ class Collections( Grok ):
 		self.next_token = ''
 		self.filter = ''
 		self.collections = cfg.GROK_COLLECTIONS.copy( )
-		self.documents = getattr( cfg, 'GROK_DOCUMENTS', { }, )
+		self.documents = cfg.GROK_DOCUMENTS.copy( )
 	
 	@property
 	def model_options( self ) -> List[ str ]:
