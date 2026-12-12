@@ -49,7 +49,6 @@ from typing import Any, List, Optional, Dict, Union
 from google.genai.types import ListFilesResponse
 import config as cfg
 from boogr import Error, Logger
-import config as cfg
 from openai import OpenAI
 from xai_sdk.aio.image import ImageResponse
 from xai_sdk import Client
@@ -93,6 +92,32 @@ def throw_if( name: str, value: object ) -> None:
 	
 	if isinstance( value, str ) and not value.strip( ):
 		raise ValueError( f'Argument "{name}" cannot be empty.' )
+
+	if isinstance( value, ( list, tuple, dict, set, bytes, bytearray ) ) and not value:
+		raise ValueError( f'Argument "{name}" cannot be empty.' )
+
+	# Required Argument Types
+	if name in ( 'model', 'prompt', 'path', 'file_path', 'file_id', 'query',
+		'text', 'target_language', 'store_id', 'collection_id', 'method', 'name',
+		'mime_type', 'image_url', 'output_text', 'transcript', 'translation', ) and not isinstance( value, str ):
+		raise TypeError( f'Argument "{name}" must be a string.' )
+
+	if name in ( 'file_ids', 'store_ids', 'vector_store_ids' ) and (
+		not isinstance( value, list ) or any(
+			not isinstance( item, str ) or not item.strip( ) for item in value ) ):
+		raise ValueError( f'Argument "{name}" must contain nonempty strings.' )
+
+	if name in ( 'file_data', 'collection', 'payload' ) and not isinstance( value, dict ):
+		raise TypeError( f'Argument "{name}" must be a dictionary.' )
+
+	if name in ( 'image_data', 'audio' ) and not isinstance( value, bytes ):
+		raise TypeError( f'Argument "{name}" must contain bytes.' )
+
+	if name == 'limit' and ( type( value ) is not int or not 1 <= value <= 100 ):
+		raise ValueError( 'limit must be an integer between 1 and 100.' )
+
+	if name == 'number' and ( type( value ) is not int or not 1 <= value <= 10 ):
+		raise ValueError( 'number must be an integer between 1 and 10.' )
 
 class Grok( ):
 	"""Grok class.
@@ -146,7 +171,7 @@ class Grok( ):
 	stores: Optional[ Dict[ str, str ] ]
 	files: Optional[ Dict[ str, str ] ]
 	
-	def __init__( self ):
+	def __init__( self ) -> None:
 		"""Initialize instance.
 		
 		Purpose:
@@ -172,6 +197,7 @@ class Grok( ):
 		self.response_format = None
 		self.messages = [ ]
 		self.stops = [ ]
+		self.stores = None
 		self.collections = None
 		self.files = None
 
@@ -259,8 +285,6 @@ class Chat( Grok ):
 			None: This method initializes object state.
 		"""
 		super( ).__init__( )
-		self.api_key = cfg.XAI_API_KEY
-		self.base_url = cfg.XAI_BASE_URL
 		self.timeout = 3600
 		self.client = None
 		self.chat = None
@@ -294,7 +318,7 @@ class Chat( Grok ):
 		self.usage = None
 		self.chat_values = { }
 		self.parts = [ ]
-		self.collections = cfg.GROK_COLLECTIONS
+		self.collections = cfg.GROK_COLLECTIONS.copy( )
 		self.files = getattr( cfg, 'GROK_DOCUMENTS', { }, )
 	
 	@property
@@ -413,10 +437,12 @@ class Chat( Grok ):
 		"""
 		try:
 			throw_if( 'model', model )
-			self.model = model
-			return self.model in [ 'grok-4.20-reasoning', 'grok-4.20-multi-agent', 'grok-4.5',
+			return model in [ 'grok-4.20-reasoning', 'grok-4.20-multi-agent', 'grok-4.5',
 				'grok-4-fast-reasoning', 'grok-3-mini', 'grok-3-mini-fast', ]
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Chat'
@@ -486,6 +512,9 @@ class Chat( Grok ):
 			
 			return self.tool_objects
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Chat'
@@ -536,6 +565,9 @@ class Chat( Grok ):
 			
 			return None
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Chat'
@@ -601,11 +633,11 @@ class Chat( Grok ):
 			self.parallel_tools = is_parallel
 			self.previous_id = previous_id
 			self.previous_response_id = previous_id
-			self.reasoning = reasoning.strip( ).lower( )
+			self.reasoning = reasoning
 			self.response_format = self.build_response_format( format, response_schema, )
 			self.tool_objects = self.build_tools( tools, allowed_domains, vector_store_ids, )
 			self.chat_values = { 'model': self.model, 'store_messages': self.store_messages, }
-			if self.temperature > 0:
+			if self.temperature is not None:
 				self.chat_values[ 'temperature' ] = (self.temperature)
 			
 			if self.top_percent > 0:
@@ -641,10 +673,8 @@ class Chat( Grok ):
 			if self.previous_response_id:
 				self.chat_values[ 'previous_response_id' ] = (self.previous_response_id)
 			
-			if self.reasoning:
-				if self.reasoning != 'none':
-					if self.supports_reasoning_model( self.model ):
-						self.chat_values[ 'reasoning_effort' ] = (self.reasoning)
+			if self.reasoning and self.supports_reasoning_model( self.model ):
+				self.chat_values[ 'reasoning_effort' ] = self.reasoning
 			
 			if self.response_format is not None:
 				self.chat_values[ 'response_format' ] = (self.response_format)
@@ -653,6 +683,9 @@ class Chat( Grok ):
 			self.chat = self.client.chat.create( **self.chat_values )
 			return self.chat
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Chat'
@@ -698,6 +731,9 @@ class Chat( Grok ):
 				if self.role == 'assistant':
 					self.chat.append( assistant( self.message_content ) )
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Chat'
@@ -724,10 +760,13 @@ class Chat( Grok ):
 			
 			self.response_content = getattr( self.response, 'content', '', )
 			if self.response_content:
-				self.output_text = str( self.response_content ).strip( )
+				self.output_text = self.response_content
 			
 			return self.output_text
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Chat'
@@ -787,7 +826,6 @@ class Chat( Grok ):
 		try:
 			throw_if( 'prompt', prompt )
 			throw_if( 'model', model )
-			throw_if( 'XAI_API_KEY', self.api_key )
 			self.prompt = prompt
 			self.model = model
 			self.temperature = temperature
@@ -840,7 +878,7 @@ class Chat( Grok ):
 					if self.stream_handler is not None:
 						self.stream_handler( self.chunk_content )
 				
-				self.output_text = ''.join( self.parts ).strip( )
+				self.output_text = ''.join( self.parts )
 				if not self.output_text:
 					self.output_text = self.get_output_text( )
 				
@@ -855,6 +893,9 @@ class Chat( Grok ):
 			self.previous_response_id = self.previous_id
 			return self.get_output_text( )
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Chat'
@@ -881,6 +922,9 @@ class Chat( Grok ):
 			self.usage = getattr( self.response, 'usage', None, )
 			return self.usage
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Chat'
@@ -958,8 +1002,6 @@ class Images( Grok ):
 			None: This method initializes object state.
 		"""
 		super( ).__init__( )
-		self.api_key = cfg.XAI_API_KEY
-		self.base_url = cfg.XAI_BASE_URL
 		self.timeout = 3600
 		self.client = None
 		self.chat = None
@@ -1188,6 +1230,9 @@ class Images( Grok ):
 			throw_if( 'mime_type', self.mime_type )
 			return self.mime_type
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Images'
@@ -1225,6 +1270,9 @@ class Images( Grok ):
 			                  f'{self.encoded_image}')
 			return self.image_url
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Images'
@@ -1249,20 +1297,21 @@ class Images( Grok ):
 		"""
 		try:
 			throw_if( 'response', response )
-			self.response = response
-			self.response_url = getattr( self.response, 'url', '', )
+			self.response_url = getattr( response, 'url', '', )
 			if self.response_url:
 				self.output = self.response_url
 				return self.output
 			
-			self.response_base64 = getattr( self.response, 'b64_json', '', )
+			self.response_base64 = getattr( response, 'b64_json', '', )
 			if self.response_base64:
 				self.output = base64.b64decode( self.response_base64 )
 				return self.output
 			
-			self.output = self.response
-			return self.output
+			raise ValueError( 'The provider returned no usable image output.' )
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Images'
@@ -1293,9 +1342,9 @@ class Images( Grok ):
 		try:
 			throw_if( 'prompt', prompt )
 			throw_if( 'model', model )
-			throw_if( 'XAI_API_KEY', self.api_key )
 			self.prompt = prompt
 			self.model = model
+			throw_if( 'number', number )
 			self.number = number
 			self.aspect_ratio = aspect_ratio
 			self.client = Client( api_key=self.api_key, timeout=self.timeout, )
@@ -1330,6 +1379,9 @@ class Images( Grok ):
 			
 			return self.extract_image_output( self.response )
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Images'
@@ -1360,7 +1412,6 @@ class Images( Grok ):
 			throw_if( 'prompt', prompt )
 			throw_if( 'path', path )
 			throw_if( 'model', model )
-			throw_if( 'XAI_API_KEY', self.api_key )
 			self.prompt = prompt
 			self.image_path = path
 			self.file_path = path
@@ -1376,6 +1427,9 @@ class Images( Grok ):
 			throw_if( 'output_text', self.output_text )
 			return self.output_text
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Images'
@@ -1408,13 +1462,13 @@ class Images( Grok ):
 		try:
 			throw_if( 'prompt', prompt )
 			throw_if( 'model', model )
-			throw_if( 'XAI_API_KEY', self.api_key )
 			self.prompt = prompt
 			self.model = model
 			self.image_path = path
 			self.file_path = path
 			self.image_url = image_url
 			self.aspect_ratio = aspect_ratio
+			throw_if( 'number', number )
 			self.number = number
 			if not self.image_url:
 				throw_if( 'path', self.image_path )
@@ -1455,6 +1509,9 @@ class Images( Grok ):
 			
 			return self.extract_image_output( self.response )
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Images'
@@ -1562,8 +1619,6 @@ class Files( Grok ):
 			None: This method initializes object state.
 		"""
 		super( ).__init__( )
-		self.api_key = cfg.XAI_API_KEY
-		self.base_url = getattr( cfg, 'XAI_BASE_URL', 'https://api.x.ai/v1', )
 		self.timeout = 3600
 		self.client = None
 		self.chat = None
@@ -1675,10 +1730,12 @@ class Files( Grok ):
 			Error: Re-raised after the exception is logged.
 		"""
 		try:
-			throw_if( 'XAI_API_KEY', self.api_key )
 			self.headers = { 'Authorization': f'Bearer {self.api_key}', }
 			return self.headers
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Files'
@@ -1720,6 +1777,9 @@ class Files( Grok ):
 				'public_url_expires_at': self.metadata.get( 'public_url_expires_at', None, ),
 				'metadata': self.metadata, }
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Files'
@@ -1749,9 +1809,8 @@ class Files( Grok ):
 		"""
 		try:
 			throw_if( 'file_path', file_path )
-			throw_if( 'XAI_API_KEY', self.api_key )
 			self.file_path = file_path
-			self.file_name = (file_name.strip( ) if file_name else Path( self.file_path ).name)
+			self.file_name = file_name or Path( self.file_path ).name
 			self.purpose = purpose
 			self.expires_after = expires_after
 			self.headers = self.get_headers( )
@@ -1769,6 +1828,9 @@ class Files( Grok ):
 			self.metadata = self.response.json( )
 			return self.normalize_metadata( self.metadata )
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Files'
@@ -1793,7 +1855,7 @@ class Files( Grok ):
 			Error: Re-raised after the exception is logged.
 		"""
 		try:
-			throw_if( 'XAI_API_KEY', self.api_key )
+			throw_if( 'limit', limit )
 			self.limit = limit
 			self.pagination_token = pagination_token
 			self.headers = self.get_headers( )
@@ -1806,12 +1868,14 @@ class Files( Grok ):
 			self.response.raise_for_status( )
 			self.payload = self.response.json( )
 			self.file_data = self.payload.get( 'data', [ ], )
-			self.next_token = str(
-				self.payload.get( 'next_page', self.payload.get( 'next_token', '', ), ) or '' )
+			self.next_token = self.payload.get( 'pagination_token' ) or ''
 			self.results = [ self.normalize_metadata( item ) for item in self.file_data ]
 			self.file_ids = [ item.get( 'id', '', ) for item in self.results if item.get( 'id', '', ) ]
 			return self.results
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Files'
@@ -1840,6 +1904,9 @@ class Files( Grok ):
 			self.pagination_token = pagination_token
 			return self.list( self.limit, self.pagination_token, )
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Files'
@@ -1864,7 +1931,6 @@ class Files( Grok ):
 		"""
 		try:
 			throw_if( 'file_id', file_id )
-			throw_if( 'XAI_API_KEY', self.api_key )
 			self.file_id = file_id
 			self.headers = self.get_headers( )
 			self.response = requests.get( url=(f'{self.base_url.rstrip( "/" )}/files/{self.file_id}'),
@@ -1873,6 +1939,9 @@ class Files( Grok ):
 			self.metadata = self.response.json( )
 			return self.normalize_metadata( self.metadata )
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Files'
@@ -1897,7 +1966,6 @@ class Files( Grok ):
 		"""
 		try:
 			throw_if( 'file_id', file_id )
-			throw_if( 'XAI_API_KEY', self.api_key )
 			self.file_id = file_id
 			self.headers = self.get_headers( )
 			self.response = requests.get( url=(f'{self.base_url.rstrip( "/" )}/files/{self.file_id}/content'),
@@ -1906,6 +1974,9 @@ class Files( Grok ):
 			self.file_content = self.response.content
 			return self.file_content
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Files'
@@ -1932,6 +2003,9 @@ class Files( Grok ):
 			self.file_id = file_id
 			return self.extract( self.file_id )
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Files'
@@ -1958,6 +2032,9 @@ class Files( Grok ):
 			self.file_id = file_id
 			return self.extract( self.file_id )
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Files'
@@ -1982,7 +2059,6 @@ class Files( Grok ):
 		"""
 		try:
 			throw_if( 'file_id', file_id )
-			throw_if( 'XAI_API_KEY', self.api_key )
 			self.file_id = file_id
 			self.headers = self.get_headers( )
 			self.response = requests.delete( url=(f'{self.base_url.rstrip( "/" )}/files/{self.file_id}'),
@@ -1998,6 +2074,9 @@ class Files( Grok ):
 				'object': self.metadata.get( 'object', 'file.deleted', ),
 				'metadata': self.metadata, }
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Files'
@@ -2024,10 +2103,13 @@ class Files( Grok ):
 			
 			self.response_content = getattr( self.response, 'content', '', )
 			if self.response_content:
-				self.output_text = str( self.response_content ).strip( )
+				self.output_text = self.response_content
 			
 			return self.output_text
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Files'
@@ -2072,7 +2154,6 @@ class Files( Grok ):
 			throw_if( 'file_id', file_id )
 			throw_if( 'prompt', prompt )
 			throw_if( 'model', model )
-			throw_if( 'XAI_API_KEY', self.api_key )
 			self.file_id = file_id
 			self.prompt = prompt
 			self.model = model
@@ -2089,7 +2170,7 @@ class Files( Grok ):
 			self.previous_response_id = previous_id
 			self.stream_handler = stream_handler
 			self.chat_values = { 'model': self.model, 'store_messages': self.store_messages, }
-			if self.temperature > 0:
+			if self.temperature is not None:
 				self.chat_values[ 'temperature' ] = (self.temperature)
 			
 			if self.top_percent > 0:
@@ -2132,7 +2213,7 @@ class Files( Grok ):
 					if self.stream_handler is not None:
 						self.stream_handler( self.chunk_content )
 				
-				self.output_text = ''.join( self.parts ).strip( )
+				self.output_text = ''.join( self.parts )
 				
 				if not self.output_text:
 					self.output_text = self.get_output_text( )
@@ -2144,6 +2225,9 @@ class Files( Grok ):
 			self.previous_response_id = self.previous_id
 			return self.get_output_text( )
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Files'
@@ -2211,6 +2295,9 @@ class Files( Grok ):
 				self.max_output_tokens, self.store_messages, self.stream, self.include,
 				self.previous_id, self.stream_handler, )
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Files'
@@ -2253,6 +2340,9 @@ class Files( Grok ):
 			
 			return { 'metadata': self.metadata, 'preview': self.preview, 'file_id': self.file_id, }
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Files'
@@ -2343,8 +2433,6 @@ class TTS( Grok ):
 			None: This method initializes object state.
 		"""
 		super( ).__init__( )
-		self.api_key = cfg.XAI_API_KEY
-		self.base_url = getattr( cfg, 'XAI_BASE_URL', 'https://api.x.ai/v1', )
 		self.timeout = 3600
 		self.text = ''
 		self.language = 'en'
@@ -2462,7 +2550,6 @@ class TTS( Grok ):
 					self.output_format_payload.get( 'codec', 'mp3', ) ).strip( ).lower( )
 			else:
 				self.codec = str( self.output_format ).strip( ).lower( )
-				throw_if( 'output_format', self.codec )
 				self.output_format_payload = { 'codec': self.codec, }
 			
 			self.output_format_payload[ 'sample_rate' ] = (self.sample_rate)
@@ -2474,6 +2561,9 @@ class TTS( Grok ):
 			
 			return self.output_format_payload
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'TTS'
@@ -2517,6 +2607,9 @@ class TTS( Grok ):
 			throw_if( 'audio', self.audio )
 			return self.audio
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'TTS'
@@ -2560,9 +2653,6 @@ class TTS( Grok ):
 		"""
 		try:
 			throw_if( 'text', text )
-			throw_if( 'language', language )
-			throw_if( 'voice_id', voice_id )
-			throw_if( 'XAI_API_KEY', self.api_key )
 			self.text = text
 			self.language = language
 			self.voice_id = voice_id
@@ -2599,6 +2689,9 @@ class TTS( Grok ):
 			
 			return self.audio
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'TTS'
@@ -2688,8 +2781,6 @@ class Translation( Grok ):
 			None: This method initializes object state.
 		"""
 		super( ).__init__( )
-		self.api_key = cfg.XAI_API_KEY
-		self.base_url = getattr( cfg, 'XAI_BASE_URL', 'https://api.x.ai/v1', )
 		self.timeout = 3600
 		self.audio_path = ''
 		self.file_name = ''
@@ -2791,6 +2882,9 @@ class Translation( Grok ):
 				'application/octet-stream', )
 			return self.mime_type
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Translation'
@@ -2821,7 +2915,6 @@ class Translation( Grok ):
 		"""
 		try:
 			throw_if( 'path', path )
-			throw_if( 'XAI_API_KEY', self.api_key )
 			self.audio_path = path
 			self.source_language = source_language
 			self.text_format = text_format
@@ -2853,6 +2946,9 @@ class Translation( Grok ):
 			throw_if( 'transcript', self.transcript )
 			return self.transcript
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Translation'
@@ -2879,10 +2975,13 @@ class Translation( Grok ):
 			
 			self.response_content = getattr( self.response, 'content', '', )
 			if self.response_content:
-				self.translation = str( self.response_content ).strip( )
+				self.translation = self.response_content
 			
 			return self.translation
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Translation'
@@ -2919,7 +3018,6 @@ class Translation( Grok ):
 			throw_if( 'path', path )
 			throw_if( 'target_language', target_language, )
 			throw_if( 'model', model )
-			throw_if( 'XAI_API_KEY', self.api_key )
 			self.audio_path = path
 			self.target_language = target_language
 			self.model = model
@@ -2947,6 +3045,9 @@ class Translation( Grok ):
 			throw_if( 'translation', self.translation, )
 			return self.translation
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Translation'
@@ -3022,8 +3123,6 @@ class Transcription( Grok ):
 			None: This method initializes object state.
 		"""
 		super( ).__init__( )
-		self.api_key = cfg.XAI_API_KEY
-		self.base_url = getattr( cfg, 'XAI_BASE_URL', 'https://api.x.ai/v1', )
 		self.timeout = 3600
 		self.audio_path = ''
 		self.filepath = ''
@@ -3105,6 +3204,9 @@ class Transcription( Grok ):
 				'.aac': 'audio/aac', }.get( self.suffix, 'application/octet-stream', )
 			return self.mime_type
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Transcription'
@@ -3136,7 +3238,12 @@ class Transcription( Grok ):
 		"""
 		try:
 			throw_if( 'path', path )
-			throw_if( 'XAI_API_KEY', self.api_key )
+			self.transcript = ''
+			self.result = { }
+			self.words = [ ]
+			self.channels = [ ]
+			self.duration = 0.0
+			self.response = None
 			self.audio_path = path
 			self.filepath = path
 			self.language = language
@@ -3183,6 +3290,9 @@ class Transcription( Grok ):
 			throw_if( 'transcript', self.transcript )
 			return self.transcript
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Transcription'
@@ -3205,6 +3315,9 @@ class Transcription( Grok ):
 		try:
 			return self.result
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Transcription'
@@ -3227,6 +3340,9 @@ class Transcription( Grok ):
 		try:
 			return self.words
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Transcription'
@@ -3249,6 +3365,9 @@ class Transcription( Grok ):
 		try:
 			return self.channels
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Transcription'
@@ -3364,8 +3483,7 @@ class Collections( Grok ):
 		self.api_key = cfg.XAI_API_KEY
 		self.management_key = cfg.XAI_MANAGEMENT_KEY
 		self.base_url = getattr( cfg, 'XAI_BASE_URL', 'https://api.x.ai/v1', )
-		self.management_base_url = getattr( cfg, 'XAI_MANAGEMENT_BASE_URL',
-			'https://management-api.x.ai/v1', )
+		self.management_base_url = cfg.XAI_MANAGEMENT_BASE_URL
 		self.timeout = 3600
 		self.client = None
 		self.model = model
@@ -3396,7 +3514,7 @@ class Collections( Grok ):
 		self.pagination_token = ''
 		self.next_token = ''
 		self.filter = ''
-		self.collections = cfg.GROK_COLLECTIONS
+		self.collections = cfg.GROK_COLLECTIONS.copy( )
 		self.documents = getattr( cfg, 'GROK_DOCUMENTS', { }, )
 	
 	@property
@@ -3473,6 +3591,9 @@ class Collections( Grok ):
 			throw_if( 'collection_id', self.collection_id, )
 			return self.collection_id
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'VectorStores'
@@ -3506,6 +3627,9 @@ class Collections( Grok ):
 			
 			return self.collection_id
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'VectorStores'
@@ -3526,11 +3650,13 @@ class Collections( Grok ):
 			Error: Re-raised after the exception is logged.
 		"""
 		try:
-			throw_if( 'XAI_MANAGEMENT_KEY', self.management_key, )
 			self.headers = { 'Authorization': (f'Bearer {self.management_key}'),
 				'Content-Type': 'application/json', }
 			return self.headers
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'VectorStores'
@@ -3581,6 +3707,9 @@ class Collections( Grok ):
 			self.result = self.response.json( )
 			return self.result
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'VectorStores'
@@ -3623,6 +3752,9 @@ class Collections( Grok ):
 				'field_definitions': self.collection.get( 'field_definitions', [ ], ),
 				'metadata': self.collection, }
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'VectorStores'
@@ -3660,6 +3792,9 @@ class Collections( Grok ):
 			
 			return self.results
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'VectorStores'
@@ -3706,6 +3841,9 @@ class Collections( Grok ):
 			
 			return self.response
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'VectorStores'
@@ -3748,6 +3886,9 @@ class Collections( Grok ):
 			
 			return self.result
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'VectorStores'
@@ -3800,6 +3941,9 @@ class Collections( Grok ):
 				params=self.params, )
 			return self.normalize_collection_list( self.result )
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'VectorStores'
@@ -3837,6 +3981,9 @@ class Collections( Grok ):
 				f'/collections/{self.collection_id}', params=self.params, )
 			return self.normalize_collection( self.result )
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'VectorStores'
@@ -3885,6 +4032,9 @@ class Collections( Grok ):
 			
 			return self.result
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'VectorStores'
@@ -3927,6 +4077,9 @@ class Collections( Grok ):
 			
 			return True
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'VectorStores'
@@ -3970,6 +4123,9 @@ class Collections( Grok ):
 				 f'documents/{self.file_id}'), payload=self.payload, )
 			return self.result
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'VectorStores'
@@ -4029,6 +4185,9 @@ class Collections( Grok ):
 			self.next_token = str( self.result.get( 'pagination_token', '', ) or '' )
 			return self.result.get( 'documents', [ ], ) or [ ]
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'VectorStores'
@@ -4071,6 +4230,9 @@ class Collections( Grok ):
 				 f'documents/{self.file_id}'), params=self.params, )
 			return self.result
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'VectorStores'
@@ -4112,6 +4274,9 @@ class Collections( Grok ):
 				 f'documents/{self.file_id}'), params=self.params, )
 			return self.result
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'VectorStores'
@@ -4154,6 +4319,9 @@ class Collections( Grok ):
 				params=self.params, )
 			return True
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'VectorStores'
@@ -4196,6 +4364,9 @@ class Collections( Grok ):
 				 f'documents:batchGet'), params=self.params, )
 			return self.result.get( 'documents', [ ], ) or [ ]
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'VectorStores'
@@ -4225,7 +4396,6 @@ class Collections( Grok ):
 			throw_if( 'prompt', prompt )
 			throw_if( 'store_id', store_id )
 			throw_if( 'model', model )
-			throw_if( 'XAI_API_KEY', self.api_key )
 			self.prompt = prompt
 			self.store_id = store_id
 			self.model = model
@@ -4244,6 +4414,9 @@ class Collections( Grok ):
 			
 			return self.get_text_output( self.response )
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'VectorStores'
@@ -4274,7 +4447,6 @@ class Collections( Grok ):
 			throw_if( 'prompt', prompt )
 			throw_if( 'store_ids', store_ids )
 			throw_if( 'model', model )
-			throw_if( 'XAI_API_KEY', self.api_key )
 			self.prompt = prompt
 			self.store_ids = store_ids
 			self.model = model
@@ -4292,6 +4464,9 @@ class Collections( Grok ):
 			
 			return self.get_text_output( self.response )
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'VectorStores'
