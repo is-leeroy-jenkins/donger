@@ -48,6 +48,8 @@ import zipfile
 import xml.etree.ElementTree as ET
 import pymupdf
 import requests
+from datetime import datetime
+from pydantic import BaseModel
 from pathlib import Path
 from typing import Any, List, Optional, Dict, Union
 import config as cfg
@@ -56,6 +58,7 @@ from xai_sdk.proto import chat_pb2
 from xai_sdk import Client
 from xai_sdk.tools import web_search, x_search, collections_search, code_execution
 from xai_sdk.chat import user, system, image, file, assistant
+from xai_sdk.types import IncludeOptionMap
 
 def encode_image( image_path: str ) -> str:
 	"""Encode image.
@@ -74,13 +77,15 @@ def encode_image( image_path: str ) -> str:
 	"""
 	try:
 		throw_if( 'image_path', image_path )
+		if not isinstance( image_path, str ):
+			raise TypeError( 'image_path must be a string.' )
 		with open( image_path, 'rb' ) as image_file:
 			return base64.b64encode( image_file.read( ) ).decode( 'utf-8' )
 	except Exception as e:
 		exception = Error( e )
 		exception.module = 'grok'
 		exception.cause = 'encode_image'
-		exception.method = 'encode_image( image_path: str ) -> str'
+		exception.method = 'encode_image( image_path: str ) -> str:'
 		Logger( ).write( exception )
 		raise exception
 
@@ -152,7 +157,7 @@ class Grok( ):
 	tools: Optional[ List[ Any ] ]
 	stops: Optional[ List[ str ] ]
 	instructions: Optional[ str ]
-	content: Optional[ str ] = None
+	content: Optional[ str ]
 	messages: Optional[ List[ Dict[ str, Any ] ] ]
 	collections: Optional[ Dict[ str, str ] ]
 	stores: Optional[ Dict[ str, str ] ]
@@ -181,6 +186,7 @@ class Grok( ):
 		self.frequency_penalty = None
 		self.presence_penalty = None
 		self.response_format = None
+		self.content = None
 		self.messages = [ ]
 		self.stops = [ ]
 		self.stores = None
@@ -202,9 +208,9 @@ class Chat( Grok ):
 		model (str): Grok model used by the current request.
 		prompt (str): User prompt used by the current request.
 		temperature (Optional[float]): Sampling temperature from 0 to 2, or None for the model default.
-		top_percent (Optional[float]): Probability mass from 0 to 1, or None for the model default.
-		frequency_penalty (float): Frequency penalty from -2 to 2.
-		presence_penalty (float): Presence penalty from -2 to 2.
+		top_percent (Optional[float]): Nucleus sampling probability in (0, 1]. Zero or None omits top_p.
+		frequency_penalty (float): Compatibility parameter. Only zero is supported.
+		presence_penalty (float): Compatibility parameter. Only zero is supported.
 		max_output_tokens (Optional[int]): Nonnegative token limit. Zero or None uses the provider default.
 		stops (List[str]): Stop sequences.
 		store_messages (bool): Indicates whether xAI stores request messages.
@@ -212,17 +218,17 @@ class Chat( Grok ):
 		response_format (Any): Provider structured-output configuration.
 		context (List[Dict[str, Any]]): Prior conversation messages.
 		instructions (str): Optional system instruction.
-		include (List[str]): Optional provider response inclusions.
+		include (List[str]): Response options supported by the installed SDK.
 		tool_choice (str): Provider tool-selection mode.
 		previous_id (str): Previous stored response identifier.
 		previous_response_id (str): Previous stored response identifier.
 		parallel_tools (bool): Indicates whether parallel tool calls are enabled.
-		max_tools (int): Maximum server-side tool turns.
+		max_tools (int): Maximum agentic turns. A turn may contain multiple tool calls. Zero omits the limit.
 		tools (List[Any]): Application-selected tool names or tool definitions.
 		tool_objects (List[Any]): Provider-ready tool objects.
 		tool_settings (Dict[str, Any]): Current tool factory arguments.
 		reasoning (str): Requested reasoning-effort level.
-		allowed_domains (List[str]): Domains permitted for Web Search.
+		allowed_domains (List[str]): Up to five allowed Web Search domains, exclusive of exclusions.
 		vector_store_ids (List[str]): Collection identifiers used by Collections Search.
 		output_text (str): Text extracted from the latest response.
 		response (Any): Latest xAI response.
@@ -235,7 +241,7 @@ class Chat( Grok ):
 		message_content (str): Current history message text.
 		parts (List[str]): Streamed text fragments in arrival order.
 		response_content (str): Text received from the native chat response.
-		response_schema (Any): Structured output schema or Pydantic model.
+		response_schema (Any): Structured output schema or Pydantic model class.
 		role (str): Conversation role of the current message.
 		stream_handler (Any): Optional callback receiving each text delta.
 		timeout (float): Request deadline in seconds.
@@ -247,8 +253,8 @@ class Chat( Grok ):
 	collections: Optional[ Dict[ str, str ] ]
 	files: Optional[ Dict[ str, str ] ]
 	message_content: Optional[ str ]
-	parts: Optional[ List[ str ]]
-	response_content: Optional[ str]
+	parts: Optional[ List[ str ] ]
+	response_content: Optional[ str ]
 	response_schema: Optional[ Any ]
 	role: Optional[ str ]
 	stream_handler: Optional[ Any ]
@@ -333,6 +339,12 @@ class Chat( Grok ):
 		self.usage = None
 		self.chat_values = { }
 		self.parts = [ ]
+		self.chunk_content = ''
+		self.message_content = ''
+		self.response_content = ''
+		self.role = ''
+		self.stream_handler = None
+		self.tool_name = ''
 		self.collections = cfg.GROK_COLLECTIONS.copy( )
 		self.files = cfg.GROK_DOCUMENTS.copy( )
 
@@ -346,7 +358,7 @@ class Chat( Grok ):
 		Returns:
 			List[str]: Available Grok model identifiers.
 		"""
-		return cfg.GROK_TEXT_MODELS.copy( )
+		return [ model for model in cfg.GROK_TEXT_MODELS if model != 'grok-build-0.1' ]
 
 	@property
 	def include_options( self ) -> List[ str ]:
@@ -358,7 +370,7 @@ class Chat( Grok ):
 		Returns:
 			List[str]: Supported include values.
 		"""
-		return [ 'verbose_streaming', ]
+		return list( IncludeOptionMap )
 
 	@property
 	def tool_options( self ) -> List[ str ]:
@@ -401,12 +413,13 @@ class Chat( Grok ):
 		"""Get reasoning options.
 		
 		Purpose:
-			Returns reasoning-effort values exposed by the wrapper.
+			Lists configurable effort levels for the active model in configuration order.
 		
 		Returns:
 			List[str]: Supported reasoning-effort values.
 		"""
-		return [ 'none', 'low', 'medium', 'high', 'xhigh', ]
+		model = 'grok-4.20-multi-agent-0309' if self.model == 'grok-4.20-multi-agent' else self.model
+		return list( cfg.GROK_REASONING_EFFORTS.get( model, ( ) ) )
 
 	@property
 	def modality_options( self ) -> List[ str ]:
@@ -446,11 +459,13 @@ class Chat( Grok ):
 			bool: True when the model supports explicit reasoning effort.
 		
 		Raises:
-			Error: Re-raised after the exception is logged.
+			Error: Raised after logging a validation or processing failure.
 		"""
 		try:
 			throw_if( 'model', model )
-			return model in cfg.GROK_REASONING_EFFORTS
+			if not isinstance( model, str ):
+				raise TypeError( 'model must be a string.' )
+			return model == 'grok-4.20-multi-agent' or model in cfg.GROK_REASONING_EFFORTS
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -459,18 +474,17 @@ class Chat( Grok ):
 			Logger( ).write( exception )
 			raise exception
 
-	def build_tools( self, tools: Optional[ List[ Any ] ]=None,
-		allowed_domains: Optional[ List[ str ] ]=None,
-		vector_store_ids: Optional[ List[ str ] ]=None ) -> List[ Any ]:
+	def build_tools( self, tools: Optional[ List[ Any ] ]=None, allowed_domains: Optional[ List[ str ] ]=None, vector_store_ids: Optional[ List[ str ] ]=None ) -> List[ Any ]:
 		"""Build provider tools.
 		
 		Purpose:
 			Builds provider-native Web Search, X Search, Collections Search, and code-execution
-			tools from application selections.
+			tools from application selections. X Search accepts up to 20 handles in either
+			an allowlist or an exclusion list. Collection search requires collection IDs.
 		
 		Args:
-			tools (Optional[List[Any]]): Selected tool names or provider tool objects. Defaults to None.
-			allowed_domains (Optional[List[str]]): Domains permitted for Web Search. Defaults to None.
+			tools (Optional[List[Any]]): Tool names, settings dictionaries with a type or native Tool objects. Defaults to None.
+			allowed_domains (Optional[List[str]]): Up to five allowed Web Search domains, exclusive of exclusions. Defaults to None.
 			vector_store_ids (Optional[List[str]]): Collection identifiers used by Collections
 				Search. Defaults to None.
 		
@@ -478,9 +492,13 @@ class Chat( Grok ):
 			List[Any]: Provider-ready xAI tool objects.
 		
 		Raises:
-			Error: Re-raised after the exception is logged.
+			Error: Raised after logging a validation or processing failure.
 		"""
 		try:
+			if allowed_domains is not None and not isinstance( allowed_domains, list ):
+				raise TypeError( 'allowed_domains must be a list.' )
+			if tools is not None and not isinstance( tools, list ):
+				raise TypeError( 'tools must be a list.' )
 			self.tools = tools if tools is not None else [ ]
 			self.allowed_domains = allowed_domains if allowed_domains is not None else [ ]
 			self.vector_store_ids = vector_store_ids if vector_store_ids is not None else [ ]
@@ -492,19 +510,61 @@ class Chat( Grok ):
 				elif isinstance( selected_tool, dict ):
 					self.tool_settings = selected_tool.copy( )
 					self.tool_name = self.tool_settings.pop( 'type', '' )
-				else:
+				elif isinstance( selected_tool, chat_pb2.Tool ):
 					self.tool_objects.append( selected_tool )
 					continue
+				else:
+					raise TypeError( 'Expected a tool name, settings dictionary or xAI Tool.' )
+
+				for name, value in self.tool_settings.items( ):
+					if name.startswith( 'enable_' ) and not isinstance( value, bool ):
+						raise TypeError( f'{name} must be a boolean.' )
 
 				if self.tool_name == 'web_search':
 					if self.allowed_domains:
+						if self.tool_settings.get( 'allowed_domains', self.allowed_domains ) != self.allowed_domains:
+							raise ValueError( 'Conflicting allowed_domains selections.' )
 						self.tool_settings.setdefault( 'allowed_domains', self.allowed_domains )
+					if self.tool_settings.get( 'allowed_domains' ) and self.tool_settings.get( 'excluded_domains' ):
+						raise ValueError( 'Web Search cannot combine allowed and excluded domains.' )
+					for name in ( 'allowed_domains', 'excluded_domains' ):
+						domains = self.tool_settings.get( name )
+						if domains is not None:
+							if not isinstance( domains, list ) or len( domains ) > 5:
+								raise ValueError( f'{name} must be a list of at most five domains.' )
+							for domain in domains:
+								throw_if( name, domain )
+								if not isinstance( domain, str ) or '/' in domain or any( c.isspace( ) for c in domain ):
+									raise ValueError( f'{name} requires domain names without URLs or paths.' )
 					self.tool_objects.append( web_search( **self.tool_settings ) )
 				elif self.tool_name == 'x_search':
+					if self.tool_settings.get( 'allowed_x_handles' ) and self.tool_settings.get( 'excluded_x_handles' ):
+						raise ValueError( 'X Search cannot combine allowed and excluded handles.' )
+					for name in ( 'allowed_x_handles', 'excluded_x_handles' ):
+						handles = self.tool_settings.get( name )
+						if handles is not None:
+							if not isinstance( handles, list ) or len( handles ) > 20:
+								raise ValueError( f'{name} must be a list of at most 20 handles.' )
+							for handle in handles:
+								throw_if( name, handle )
+								if not isinstance( handle, str ) or '@' in handle or any( c.isspace( ) for c in handle ):
+									raise ValueError( f'{name} requires handles without @ or whitespace.' )
+					start = self.tool_settings.get( 'from_date' )
+					end = self.tool_settings.get( 'to_date' )
+					if any( date is not None and not isinstance( date, datetime ) for date in ( start, end ) ):
+						raise TypeError( 'X Search dates must be datetime values.' )
+					if start and end and start > end:
+						raise ValueError( 'from_date cannot follow to_date.' )
 					self.tool_objects.append( x_search( **self.tool_settings ) )
 				elif self.tool_name == 'collections_search':
-					self.tool_settings.setdefault( 'collection_ids', self.vector_store_ids )
-					throw_if( 'vector_store_ids', self.tool_settings[ 'collection_ids' ] )
+					ids = self.tool_settings.setdefault( 'collection_ids', self.vector_store_ids )
+					throw_if( 'collection_ids', ids )
+					if not isinstance( ids, list ):
+						raise TypeError( 'collection_ids must be a list.' )
+					for collection_id in ids:
+						throw_if( 'collection_id', collection_id )
+						if not isinstance( collection_id, str ) or any( c.isspace( ) for c in collection_id ):
+							raise ValueError( 'Collection identifiers must be strings without whitespace.' )
 					self.tool_objects.append( collections_search( **self.tool_settings ) )
 				elif self.tool_name == 'code_execution':
 					self.tool_objects.append( code_execution( **self.tool_settings ) )
@@ -529,13 +589,13 @@ class Chat( Grok ):
 		
 		Args:
 			format (Any): Requested response-format selection or provider configuration. Defaults to None.
-			response_schema (Any): Optional JSON schema or Pydantic model. Defaults to None.
+			response_schema (Any): Required dictionary or Pydantic model class for json_schema. Defaults to None.
 		
 		Returns:
 			Any: Provider-ready response-format value or None.
 		
 		Raises:
-			Error: Re-raised after the exception is logged.
+			Error: Raised after logging a validation or processing failure.
 		"""
 		try:
 			self.response_format = format
@@ -550,14 +610,18 @@ class Chat( Grok ):
 				return 'json_object'
 
 			if self.response_format == 'json_schema':
-				throw_if( 'response_schema', response_schema )
+				throw_if( 'response_schema', self.response_schema )
 				if isinstance( self.response_schema, dict ):
-					return chat_pb2.ResponseFormat(
-						format_type=chat_pb2.FORMAT_TYPE_JSON_SCHEMA,
-						schema=json.dumps( self.response_schema ) )
-				return self.response_schema
-
-			return self.response_format
+					return chat_pb2.ResponseFormat( format_type=chat_pb2.FORMAT_TYPE_JSON_SCHEMA,
+						schema=json.dumps( self.response_schema, allow_nan=False ) )
+				self.response_format = self.response_schema
+			if isinstance( self.response_format, chat_pb2.ResponseFormat ):
+				if self.response_format.format_type == chat_pb2.FORMAT_TYPE_JSON_SCHEMA:
+					throw_if( 'schema', self.response_format.schema )
+				return self.response_format
+			if isinstance( self.response_format, type ) and issubclass( self.response_format, BaseModel ):
+				return self.response_format
+			raise ValueError( 'Expected text, json_object, json_schema, an xAI ResponseFormat or a Pydantic model class.' )
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -566,14 +630,7 @@ class Chat( Grok ):
 			Logger( ).write( exception )
 			raise exception
 
-	def build_chat( self, model: str, temperature: Optional[ float ]=None,
-		top_p: Optional[ float ]=None, frequency: float=0.0, presence: float=0.0,
-		max_tokens: Optional[ int ]=0, stops: Optional[ List[ str ] ]=None, store: bool=False,
-		include: Optional[ List[ str ] ]=None, tools: Optional[ List[ Any ] ]=None,
-		allowed_domains: Optional[ List[ str ] ]=None, max_tools: int=0,
-		vector_store_ids: Optional[ List[ str ] ]=None, tool_choice: Optional[ str ]='',
-		is_parallel: bool = False, previous_id: Optional[ str ]='', reasoning: Optional[ str ]='',
-		format: Any=None, response_schema: Any=None ) -> Any:
+	def build_chat( self, model: str, temperature: Optional[ float ]=None, top_p: Optional[ float ]=None, frequency: float=0.0, presence: float=0.0, max_tokens: Optional[ int ]=0, stops: Optional[ List[ str ] ]=None, store: bool=False, include: Optional[ List[ str ] ]=None, tools: Optional[ List[ Any ] ]=None, allowed_domains: Optional[ List[ str ] ]=None, max_tools: int=0, vector_store_ids: Optional[ List[ str ] ]=None, tool_choice: Optional[ str ]='', is_parallel: bool=False, previous_id: Optional[ str ]='', reasoning: Optional[ str ]='', format: Any=None, response_schema: Any=None ) -> Any:
 		"""Build provider chat.
 		
 		Purpose:
@@ -583,34 +640,67 @@ class Chat( Grok ):
 		Args:
 			model (str): Required Grok model identifier.
 			temperature (Optional[float]): Sampling temperature from 0 to 2, or None for the model default. Defaults to None.
-			top_p (Optional[float]): Probability mass from 0 to 1, or None for the model default. Defaults to None.
-			frequency (float): Frequency penalty from -2 to 2. Defaults to 0.0.
-			presence (float): Presence penalty from -2 to 2. Defaults to 0.0.
+			top_p (Optional[float]): Nucleus sampling probability in (0, 1]. Zero or None omits top_p. Defaults to None.
+			frequency (float): Compatibility parameter. Only zero is supported. Defaults to 0.0.
+			presence (float): Compatibility parameter. Only zero is supported. Defaults to 0.0.
 			max_tokens (Optional[int]): Nonnegative token limit. Zero or None uses the provider default. Defaults to 0.
-			stops (Optional[List[str]]): Stop sequences. Defaults to None.
+			stops (Optional[List[str]]): Nonempty stop strings for non-reasoning requests. Defaults to None.
 			store (bool): Indicates whether xAI stores request messages. Defaults to False.
-			include (Optional[List[str]]): Optional provider response inclusions. Defaults to None.
+			include (Optional[List[str]]): Response options supported by the installed SDK. Defaults to None.
 			tools (Optional[List[Any]]): Selected tools. Defaults to None.
-			allowed_domains (Optional[List[str]]): Domains permitted for Web Search. Defaults to None.
+			allowed_domains (Optional[List[str]]): Up to five allowed Web Search domains, exclusive of exclusions. Defaults to None.
 			vector_store_ids (Optional[List[str]]): Collection identifiers used by Collections
 				Search. Defaults to None.
-			max_tools (int): Maximum server-side tool turns. Defaults to 0.
+			max_tools (int): Agentic turn limit, independent of call count. Zero (default) omits the limit.
 			tool_choice (Optional[str]): Tool-selection mode. Defaults to ''.
 			is_parallel (bool): Indicates whether parallel tool calls are enabled. Defaults to False.
 			previous_id (Optional[str]): Previous stored response identifier. Defaults to ''.
-			reasoning (Optional[str]): Reasoning-effort level. Defaults to ''.
+			reasoning (Optional[str]): Effort supported by the selected model. Defaults to ''.
 			format (Any): Response-format selection or provider configuration. Defaults to None.
-			response_schema (Any): Optional structured-output schema. Defaults to None.
+			response_schema (Any): Required dictionary or Pydantic model class for json_schema. Defaults to None.
 		
 		Returns:
 			Any: Configured xAI chat object.
 		
 		Raises:
-			Error: Re-raised after the exception is logged.
+			Error: Raised after logging a validation or processing failure.
 		"""
 		try:
 			throw_if( 'model', model )
+			if not isinstance( model, str ) or any( c.isspace( ) for c in model ):
+				raise ValueError( 'model must be an identifier without whitespace.' )
+			if model == 'grok-build-0.1':
+				raise ValueError( 'grok-build-0.1 has been retired.' )
+			if temperature is not None and ( type( temperature ) not in ( int, float ) or not 0 <= temperature <= 2 ):
+				raise ValueError( 'temperature must be between 0 and 2.' )
+			if top_p is not None and ( type( top_p ) not in ( int, float ) or not 0 <= top_p <= 1 ):
+				raise ValueError( 'top_p must be between 0 and 1. Zero selects the provider default.' )
+			for penalty in ( frequency, presence ):
+				if type( penalty ) not in ( int, float ) or penalty != 0:
+					raise ValueError( 'Grok does not support frequency or presence penalties. Both must be zero.' )
+			if max_tokens is not None and ( type( max_tokens ) is not int or max_tokens < 0 ):
+				raise ValueError( 'max_tokens must be a nonnegative integer or None.' )
+			if type( max_tools ) is not int or max_tools < 0:
+				raise ValueError( 'max_tools must be a nonnegative integer counting agentic turns.' )
+			if not isinstance( store, bool ) or not isinstance( is_parallel, bool ):
+				raise TypeError( 'store and is_parallel must be booleans.' )
+			if previous_id is not None and ( not isinstance( previous_id, str ) or any( c.isspace( ) for c in previous_id ) ):
+				raise ValueError( 'previous_id must be a string without whitespace.' )
+			if tool_choice not in ( None, '' ) and tool_choice not in self.choice_options:
+				raise ValueError( f'Unsupported tool choice: {tool_choice}' )
+			if include is not None and ( not isinstance( include, list ) or any( item not in IncludeOptionMap for item in include ) ):
+				raise ValueError( 'include must be a list of supported xAI response options.' )
 			self.model = model
+			if reasoning not in ( None, '' ) and reasoning not in self.reasoning_options:
+				raise ValueError( f'{self.model} does not support reasoning effort {reasoning}.' )
+			if stops is not None and not isinstance( stops, list ):
+				raise TypeError( 'stops must be a list of strings.' )
+			if stops:
+				if self.model in ( 'grok-4.20-0309-reasoning', 'grok-4.20-reasoning' ) or ( self.reasoning_options and reasoning != 'none' ):
+					raise ValueError( 'Stop sequences are unavailable while reasoning is enabled.' )
+				for stop in stops:
+					if not isinstance( stop, str ) or not stop:
+						raise ValueError( 'Each stop must be a nonempty string.' )
 			self.temperature = temperature
 			self.top_percent = top_p
 			self.frequency_penalty = frequency
@@ -625,27 +715,19 @@ class Chat( Grok ):
 			self.previous_id = previous_id
 			self.previous_response_id = previous_id
 			self.reasoning = reasoning
-			self.response_format = format
-			self.response_schema = response_schema
-			self.tools = tools
-			self.allowed_domains = allowed_domains
-			self.vector_store_ids = vector_store_ids
-			self.response_format = self.build_response_format( self.response_format, self.response_schema )
-			self.build_tools( self.tools, self.allowed_domains, self.vector_store_ids )
+			self.response_format = self.build_response_format( format, response_schema )
+			self.build_tools( tools, allowed_domains, vector_store_ids )
+			if self.tool_choice == 'required' and not self.tool_objects:
+				raise ValueError( 'A required tool choice needs at least one tool.' )
 			self.chat_values = { 'model': self.model, 'store_messages': self.store_messages, }
-			if self.frequency_penalty:
-				self.chat_values[ 'frequency_penalty' ] = self.frequency_penalty
-			
-			if self.presence_penalty:
-				self.chat_values[ 'presence_penalty' ] = self.presence_penalty
-			
+
 			if self.temperature is not None:
 				self.chat_values[ 'temperature' ] = self.temperature
 			
-			if self.top_percent is not None:
+			if self.top_percent:
 				self.chat_values[ 'top_p' ] = self.top_percent
 				
-			if self.max_output_tokens is not None and self.max_output_tokens > 0:
+			if self.max_output_tokens:
 				self.chat_values[ 'max_tokens' ] = self.max_output_tokens
 			
 			if self.stops:
@@ -678,6 +760,8 @@ class Chat( Grok ):
 			self.client = Client( api_key=self.api_key, timeout=self.timeout, )
 			self.chat = self.client.chat.create( **self.chat_values )
 			return self.chat
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -693,31 +777,34 @@ class Chat( Grok ):
 			Appends valid system, user, and assistant history messages to the current xAI chat.
 		
 		Args:
-			context (Optional[List[Dict[str, Any]]]): Prior conversation messages. Defaults to None.
+			context (Optional[List[Dict[str, Any]]]): System, user or assistant text messages. Defaults to None.
 		
 		Returns:
 			None: This method updates the current chat.
 		
 		Raises:
-			Error: Re-raised after the exception is logged.
+			Error: Raised after logging a validation or processing failure.
 		"""
 		try:
+			if context is not None and not isinstance( context, list ):
+				raise TypeError( 'context must be a list of messages.' )
 			self.context = context if context is not None else [ ]
+			for item in self.context:
+				if not isinstance( item, dict ) or item.get( 'role' ) not in ( 'system', 'user', 'assistant' ):
+					raise ValueError( 'Expected a system, user or assistant message.' )
+				if not isinstance( item.get( 'content' ), str ):
+					raise TypeError( 'Message content must be text.' )
+				throw_if( 'content', item[ 'content' ] )
+
 			for item in self.context:
 				self.role = item[ 'role' ]
 				self.message_content = item[ 'content' ]
-				
 				if self.role == 'system':
 					self.chat.append( system( self.message_content ) )
-					continue
-				
-				if self.role == 'user':
+				elif self.role == 'user':
 					self.chat.append( user( self.message_content ) )
-					continue
-				
-				if self.role == 'assistant':
+				else:
 					self.chat.append( assistant( self.message_content ) )
-					continue
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -736,7 +823,7 @@ class Chat( Grok ):
 			str: Generated response text or an empty string.
 		
 		Raises:
-			Error: Re-raised after the exception is logged.
+			Error: Raised after logging a validation or processing failure.
 		"""
 		try:
 			self.output_text = ''
@@ -756,48 +843,41 @@ class Chat( Grok ):
 			Logger( ).write( exception )
 			raise exception
 
-	def generate_text( self, prompt: str, model: str, temperature: Optional[ float ]=None,
-		format: Any=None, top_p: Optional[ float ]=None, frequency: float=0.0,
-		presence: float=0.0, max_tokens: Optional[ int ]=0, stops: Optional[ List[ str ] ]=None,
-		store: bool = False, stream: bool = False, instruct: Optional[ str ]='',
-		reasoning: Optional[ str ]='', include: Optional[ List[ str ] ]=None,
-		tools: Optional[ List[ Any ] ]=None, allowed_domains: Optional[ List[ str ] ]=None,
-		previous_id: Optional[ str ]='', tool_choice: Optional[ str ]='', is_parallel: bool=False,
-		context: Optional[ List[ Dict[ str, Any ] ] ]=None,
-		vector_store_ids: Optional[ List[ str ] ]=None, max_tools: int=0,
-		response_schema: Any=None, stream_handler: Any=None, background: bool=False ) -> str:
+	def generate_text( self, prompt: str, model: str, temperature: Optional[ float ]=None, format: Any=None, top_p: Optional[ float ]=None, frequency: float=0.0, presence: float=0.0, max_tokens: Optional[ int ]=0, stops: Optional[ List[ str ] ]=None, store: bool=False, stream: bool=False, instruct: Optional[ str ]='', reasoning: Optional[ str ]='', include: Optional[ List[ str ] ]=None, tools: Optional[ List[ Any ] ]=None, allowed_domains: Optional[ List[ str ] ]=None, previous_id: Optional[ str ]='', tool_choice: Optional[ str ]='', is_parallel: bool=False, context: Optional[ List[ Dict[ str, Any ] ] ]=None, vector_store_ids: Optional[ List[ str ] ]=None, max_tools: int=0, response_schema: Any=None, stream_handler: Any=None, background: bool=False ) -> str:
 		"""Generate text.
 		
 		Purpose:
 			Executes synchronous or streaming Grok text generation using a required prompt,
 			required model, optional conversation history, provider-native server-side tools,
 			stored-response continuation, structured output, and reasoning configuration.
+			A previous response ID takes precedence over local history. The chat builder
+			validates the model and generation settings before creating the SDK request.
 		
 		Args:
 			prompt (str): Required user prompt.
 			model (str): Required Grok model identifier.
 			temperature (Optional[float]): Sampling temperature from 0 to 2, or None for the model default. Defaults to None.
 			format (Any): Response-format selection or provider configuration. Defaults to None.
-			top_p (Optional[float]): Probability mass from 0 to 1, or None for the model default. Defaults to None.
-			frequency (float): Frequency penalty from -2 to 2. Defaults to 0.0.
-			presence (float): Presence penalty from -2 to 2. Defaults to 0.0.
+			top_p (Optional[float]): Nucleus sampling probability in (0, 1]. Zero or None omits top_p. Defaults to None.
+			frequency (float): Compatibility parameter. Only zero is supported. Defaults to 0.0.
+			presence (float): Compatibility parameter. Only zero is supported. Defaults to 0.0.
 			max_tokens (Optional[int]): Nonnegative token limit. Zero or None uses the provider default. Defaults to 0.
-			stops (Optional[List[str]]): Stop sequences. Defaults to None.
+			stops (Optional[List[str]]): Nonempty stop strings for non-reasoning requests. Defaults to None.
 			store (bool): Indicates whether xAI stores request messages. Defaults to False.
 			stream (bool): Indicates whether streaming is enabled. Defaults to False.
 			instruct (Optional[str]): Optional system instruction. Defaults to ''.
-			reasoning (Optional[str]): Optional reasoning-effort level. Defaults to ''.
-			include (Optional[List[str]]): Optional provider response inclusions. Defaults to None.
+			reasoning (Optional[str]): Effort supported by the selected model. Defaults to ''.
+			include (Optional[List[str]]): Response options supported by the installed SDK. Defaults to None.
 			tools (Optional[List[Any]]): Selected server-side tools. Defaults to None.
-			allowed_domains (Optional[List[str]]): Domains permitted for Web Search. Defaults to None.
+			allowed_domains (Optional[List[str]]): Up to five allowed Web Search domains, exclusive of exclusions. Defaults to None.
 			previous_id (Optional[str]): Previous stored response identifier. Defaults to ''.
 			tool_choice (Optional[str]): Tool-selection mode. Defaults to ''.
 			is_parallel (bool): Indicates whether parallel tool calls are enabled. Defaults to False.
-			context (Optional[List[Dict[str, Any]]]): Prior conversation messages. Defaults to None.
+			context (Optional[List[Dict[str, Any]]]): System, user or assistant text messages. Defaults to None.
 			vector_store_ids (Optional[List[str]]): Collection identifiers used by Collections
 				Search. Defaults to None.
-			max_tools (int): Maximum server-side tool turns. Defaults to 0.
-			response_schema (Any): Optional structured-output schema. Defaults to None.
+			max_tools (int): Agentic turn limit, independent of call count. Zero (default) omits the limit.
+			response_schema (Any): Required dictionary or Pydantic model class for json_schema. Defaults to None.
 			background (bool): Only False is supported by synchronous and streaming chat. Defaults to False.
 			stream_handler (Any): Optional callable receiving each streaming text delta. Defaults to None.
 		
@@ -805,52 +885,42 @@ class Chat( Grok ):
 			str: Generated response text.
 		
 		Raises:
-			Error: Re-raised after the exception is logged.
+			Error: Raised after logging a validation or processing failure.
 		"""
 		try:
 			throw_if( 'prompt', prompt )
-			throw_if( 'model', model )
-			if background is not False:
-				raise NotImplementedError( 'The native xAI client only supports foreground.' )
+			if not isinstance( prompt, str ):
+				raise TypeError( 'prompt must be text.' )
+			if not isinstance( stream, bool ) or not isinstance( background, bool ):
+				raise TypeError( 'stream and background must be booleans.' )
+			if background:
+				raise NotImplementedError( 'generate_text returns foreground text and does not accept deferred requests.' )
+			if instruct is not None and not isinstance( instruct, str ):
+				raise TypeError( 'instruct must be text or None.' )
+			if stream_handler is not None and not callable( stream_handler ):
+				raise TypeError( 'stream_handler must be callable.' )
 			self.background = background
 			self.prompt = prompt
 			self.stream = stream
 			self.instructions = instruct
 			self.stream_handler = stream_handler
-			self.context = context if context is not None else [ ]
+			self.context = [ ]
+			self.chunk_content = ''
+			self.response_content = ''
 			self.response = None
 			self.output_text = ''
 			self.usage = None
 			self.parts = [ ]
-			self.model = model
-			self.temperature = temperature
-			self.top_percent = top_p
-			self.frequency_penalty = frequency
-			self.presence_penalty = presence
-			self.max_output_tokens = max_tokens
-			self.stops = stops if stops is not None else [ ]
-			self.store_messages = store
-			self.include = include if include is not None else [ ]
-			self.tools = tools if tools is not None else [ ]
-			self.allowed_domains = allowed_domains if allowed_domains is not None else [ ]
-			self.vector_store_ids = vector_store_ids if vector_store_ids is not None else [ ]
-			self.max_tools = max_tools
-			self.tool_choice = tool_choice
-			self.parallel_tools = is_parallel
-			self.previous_id = previous_id
-			self.reasoning = reasoning
-			self.response_format = format
-			self.response_schema = response_schema
-			self.chat = self.build_chat( self.model, self.temperature, self.top_percent,
-				self.frequency_penalty, self.presence_penalty, self.max_output_tokens, self.stops,
-				self.store_messages, self.include, self.tools, self.allowed_domains,
-				self.vector_store_ids, self.max_tools, self.tool_choice, self.parallel_tools,
-				self.previous_id, self.reasoning, self.response_format, self.response_schema )
+			self.chat = self.build_chat( model=model, temperature=temperature, top_p=top_p,
+				frequency=frequency, presence=presence, max_tokens=max_tokens, stops=stops, store=store,
+				include=include, tools=tools, allowed_domains=allowed_domains, max_tools=max_tools,
+				vector_store_ids=vector_store_ids, tool_choice=tool_choice, is_parallel=is_parallel,
+				previous_id=previous_id, reasoning=reasoning, format=format, response_schema=response_schema )
 			if self.instructions:
 				self.chat.append( system( self.instructions ) )
 			
 			if not self.previous_response_id:
-				self.append_context( self.context )
+				self.append_context( context )
 			
 			self.chat.append( user( self.prompt ) )
 			if self.stream:
@@ -865,19 +935,18 @@ class Chat( Grok ):
 						self.stream_handler( self.chunk_content )
 				
 				self.output_text = ''.join( self.parts )
-				if not self.output_text:
-					self.output_text = self.get_output_text( )
-				
-				if self.response is not None:
-					self.previous_id = ( self.response.id or '' ) if self.store_messages else ''
-					self.previous_response_id = self.previous_id
-				
-				return self.output_text
-			
-			self.response = self.chat.sample( )
+			else:
+				self.response = self.chat.sample( )
+
+			if self.response is None:
+				raise RuntimeError( 'xAI returned no chat response.' )
 			self.previous_id = ( self.response.id or '' ) if self.store_messages else ''
 			self.previous_response_id = self.previous_id
-			return self.get_output_text( )
+			if not self.output_text:
+				return self.get_output_text( )
+			return self.output_text
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -896,7 +965,7 @@ class Chat( Grok ):
 			Any: Provider usage metadata or None when unavailable.
 		
 		Raises:
-			Error: Re-raised after the exception is logged.
+			Error: Raised after logging a validation or processing failure.
 		"""
 		try:
 			if self.response is None:
@@ -926,6 +995,8 @@ class Chat( Grok ):
 			'max_output_tokens', 'stops', 'store_messages', 'stream', 'response_format',
 			'response_schema', 'context', 'instructions', 'include', 'tool_choice', 'previous_id',
 			'previous_response_id', 'parallel_tools', 'max_tools', 'tools', 'tool_objects',
+			'background', 'chat_values', 'chunk_content', 'message_content', 'parts', 'response_content',
+			'role', 'stream_handler', 'tool_name', 'tool_settings', 'content', 'messages', 'stores',
 			'reasoning', 'allowed_domains', 'vector_store_ids', 'output_text', 'response', 'usage',
 			'collections', 'files', 'model_options', 'include_options', 'tool_options',
 			'choice_options', 'format_options', 'reasoning_options', 'modality_options',
