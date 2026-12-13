@@ -181,7 +181,7 @@ def get_text( name: str, default: str ) -> str:
 # ----------------- CONSTANTS -------------------
 
 XAI_BASE_URL = 'https://api.x.ai/v1'
-XAI_MANAGEMENT_BASE_URL = os.getenv( 'XAI_MANAGEMENT_BASE_URL' )
+XAI_MANAGEMENT_BASE_URL = os.getenv( 'XAI_MANAGEMENT_BASE_URL' ) or 'https://management-api.x.ai/v1'
 GOLD_DIVIDER = "<div style='height:2px;align:left;background:#FFCC01;margin:30px 0px 30px 0px;'></div>"
 APP_TITLE = 'Donger'
 APP_SUBTITLE = 'A multi-modal AI based on Grok'
@@ -529,3 +529,6 @@ IMAGE_QUALITY = r'''Optional. The quality of the image that will be generated: '
 IMAGE_DETAIL = r'''The detail parameter tells the model what level of detail to use when processing
 		and understanding the image (low, high, or auto to let the model decide). If you skip the
 		parameter, the model will use auto.'''
+
+# Optional configured xAI document mappings.
+GROK_DOCUMENTS = { }
