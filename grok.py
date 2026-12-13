@@ -42,11 +42,14 @@
   ******************************************************************************************
 '''
 import base64
+import json
 import requests
 from pathlib import Path
 from typing import Any, List, Optional, Dict, Union
 import config as cfg
 from boogr import Error, Logger
+from pydantic import BaseModel
+from xai_sdk.proto import chat_pb2
 from xai_sdk import Client
 from xai_sdk.tools import web_search, x_search, collections_search, code_execution
 from xai_sdk.chat import user, system, image, file, assistant
@@ -151,10 +154,27 @@ def throw_if( name: str, value: object ) -> None:
 			if type( flag ) is not bool:
 				raise TypeError( f'{key} must be a Boolean.' )
 		stops = value.get( 'stops' )
-		if stops is not None and ( not isinstance( stops, list ) or any( not isinstance( item, str ) or not item for item in stops ) ):
+		if stops is not None and ( not isinstance( stops, list ) or len( stops ) > 4 or any( not isinstance( item, str ) or not item for item in stops ) ):
 			raise ValueError( 'stops must contain nonempty strings.' )
-		if stops and value.get( 'model' ) in cfg.GROK_REASONING_EFFORTS and value.get( 'reasoning' ) != 'none':
+		if stops and ( value.get( 'model' ) in cfg.GROK_REASONING_EFFORTS or value.get( 'model' ) == 'grok-4.20-0309-reasoning' ) and value.get( 'reasoning' ) != 'none':
 			raise ValueError( 'Stop sequences are unsupported with reasoning enabled.' )
+
+	if name == 'tool_name' and value not in ( 'web_search', 'x_search', 'collections_search', 'code_execution' ):
+		raise ValueError( f'Unsupported tool: {value}' )
+
+	if name == 'native_tool' and not isinstance( value, chat_pb2.Tool ):
+		raise TypeError( 'Expected an xAI SDK Tool object.' )
+
+	if name == 'response_format' and not (
+		isinstance( value, chat_pb2.ResponseFormat ) or
+		( isinstance( value, type ) and issubclass( value, BaseModel ) ) or
+		( isinstance( value, str ) and value in ( 'text', 'json_object', 'json_schema' ) ) ):
+		raise ValueError( 'Unsupported response format.' )
+
+	if name == 'response_schema' and not (
+		isinstance( value, dict ) or
+		( isinstance( value, type ) and issubclass( value, BaseModel ) ) ):
+		raise TypeError( 'Expected a JSON schema dictionary or Pydantic model class.' )
 
 	if name == 'context_message':
 		if not isinstance( value, dict ) or value.get( 'role' ) not in ( 'system', 'user', 'assistant' ):
@@ -287,6 +307,7 @@ class Chat( Grok ):
 		max_tools (int): Maximum server-side tool turns.
 		tools (List[Any]): Application-selected tool names or tool definitions.
 		tool_objects (List[Any]): Provider-ready tool objects.
+		tool_settings (Dict[str, Any]): Current tool factory arguments.
 		reasoning (str): Requested reasoning-effort level.
 		allowed_domains (List[str]): Domains permitted for Web Search.
 		vector_store_ids (List[str]): Collection identifiers used by Collections Search.
@@ -317,6 +338,7 @@ class Chat( Grok ):
 	max_tools: int
 	tools: List[ Any ]
 	tool_objects: List[ Any ]
+	tool_settings: Dict[ str, Any ]
 	reasoning: str
 	allowed_domains: List[ str ]
 	vector_store_ids: List[ str ]
@@ -363,6 +385,7 @@ class Chat( Grok ):
 		self.max_tools = 0
 		self.tools = [ ]
 		self.tool_objects = [ ]
+		self.tool_settings = { }
 		self.reasoning = ''
 		self.allowed_domains = [ ]
 		self.vector_store_ids = [ ]
@@ -527,40 +550,30 @@ class Chat( Grok ):
 			for selected_tool in self.tools:
 				if isinstance( selected_tool, str ):
 					self.tool_name = selected_tool
+					self.tool_settings = { }
 				elif isinstance( selected_tool, dict ):
-					self.tool_name = selected_tool.get( 'type', '' )
+					self.tool_settings = selected_tool.copy( )
+					self.tool_name = self.tool_settings.pop( 'type', '' )
 				else:
+					throw_if( 'native_tool', selected_tool )
 					self.tool_objects.append( selected_tool )
 					continue
-				
-				if not self.tool_name:
-					throw_if( 'tool_name', self.tool_name )
-				
+
+				throw_if( 'tool_name', self.tool_name )
+
 				if self.tool_name == 'web_search':
 					if self.allowed_domains:
-						self.tool_objects.append(
-							web_search( allowed_domains=self.allowed_domains, ) )
-					else:
-						self.tool_objects.append( web_search( ) )
-					
-					continue
-				
-				if self.tool_name == 'x_search':
-					self.tool_objects.append( x_search( ) )
-					continue
-				
-				if self.tool_name == 'collections_search':
-					throw_if( 'vector_store_ids', self.vector_store_ids, )
-					self.tool_objects.append(
-						collections_search( collection_ids=self.vector_store_ids, ) )
-					continue
-				
-				if self.tool_name == 'code_execution':
-					self.tool_objects.append( code_execution( ) )
-					continue
+						self.tool_settings.setdefault( 'allowed_domains', self.allowed_domains )
+					self.tool_objects.append( web_search( **self.tool_settings ) )
+				elif self.tool_name == 'x_search':
+					self.tool_objects.append( x_search( **self.tool_settings ) )
+				elif self.tool_name == 'collections_search':
+					self.tool_settings.setdefault( 'collection_ids', self.vector_store_ids )
+					throw_if( 'vector_store_ids', self.tool_settings[ 'collection_ids' ] )
+					self.tool_objects.append( collections_search( **self.tool_settings ) )
+				elif self.tool_name == 'code_execution':
+					self.tool_objects.append( code_execution( **self.tool_settings ) )
 
-				throw_if( f'Unsupported tool: {self.tool_name}', None )
-			
 			return self.tool_objects
 		except Exception as e:
 			if isinstance( e, Error ):
@@ -593,28 +606,25 @@ class Chat( Grok ):
 		try:
 			self.response_format = format
 			self.response_schema = response_schema
-			if self.response_format is None:
+			if self.response_format is None or self.response_format == '':
 				return None
-			
-			if not isinstance( self.response_format, str ):
-				return self.response_format
-			
-			self.format_name = self.response_format
-			if not self.format_name:
+
+			throw_if( 'response_format', self.response_format )
+			if self.response_format == 'text':
 				return None
-			
-			if self.format_name == 'text':
-				return None
-			
-			if self.format_name == 'json_object':
-				return { 'type': 'json_object', }
-			
-			if self.format_name == 'json_schema':
-				throw_if( 'response_schema', self.response_schema, )
-				
-				return { 'type': 'json_schema', 'json_schema': self.response_schema, }
-			
-			throw_if( f'Unsupported response format: {self.format_name}', None )
+
+			if self.response_format == 'json_object':
+				return 'json_object'
+
+			if self.response_format == 'json_schema':
+				throw_if( 'response_schema', self.response_schema )
+				if isinstance( self.response_schema, dict ):
+					return chat_pb2.ResponseFormat(
+						format_type=chat_pb2.FORMAT_TYPE_JSON_SCHEMA,
+						schema=json.dumps( self.response_schema ) )
+				return self.response_schema
+
+			return self.response_format
 		except Exception as e:
 			if isinstance( e, Error ):
 				raise
