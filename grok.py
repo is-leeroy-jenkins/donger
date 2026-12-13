@@ -520,9 +520,7 @@ class Chat( Grok ):
 			Logger( ).write( exception )
 			raise exception
 	
-	def build_tools( self, tools: Optional[ List[ Any ] ]=None, 
-		allowed_domains: Optional[ List[ str ] ]=None, 
-		vector_store_ids: Optional[ List[ str ] ]=None ) -> List[ Any ]:
+	def build_tools( self, tools: Optional[ List[ Any ] ]=None,  allowed_domains: Optional[ List[ str ] ]=None,  vector_store_ids: Optional[ List[ str ] ]=None ) -> List[ Any ]:
 		"""Build provider tools.
 		
 		Purpose:
@@ -860,6 +858,7 @@ class Chat( Grok ):
 		"""
 		try:
 			throw_if( 'prompt', prompt )
+			throw_if( 'model', model )
 			self.prompt = prompt
 			self.stream = stream
 			self.instructions = instruct
@@ -869,10 +868,30 @@ class Chat( Grok ):
 			self.output_text = ''
 			self.usage = None
 			self.parts = [ ]
-			self.chat = self.build_chat( model, temperature, top_p, frequency, presence,
-				max_tokens, stops, store, include, tools, allowed_domains,
-				vector_store_ids, max_tools, tool_choice, is_parallel, previous_id,
-				reasoning, format, response_schema )
+			self.model = model
+			self.temperature = temperature
+			self.top_percent = top_p
+			self.frequency_penalty = frequency
+			self.presence_penalty = presence
+			self.max_output_tokens = max_tokens
+			self.stops = stops if stops is not None else [ ]
+			self.store_messages = store
+			self.include = include if include is not None else [ ]
+			self.tools = tools if tools is not None else [ ]
+			self.allowed_domains = allowed_domains if allowed_domains is not None else [ ]
+			self.vector_store_ids = vector_store_ids if vector_store_ids is not None else [ ]
+			self.max_tools = max_tools
+			self.tool_choice = tool_choice
+			self.parallel_tools = is_parallel
+			self.previous_id = previous_id
+			self.reasoning = reasoning
+			self.response_format = format
+			self.response_schema = response_schema
+			self.chat = self.build_chat( self.model, self.temperature, self.top_percent,
+				self.frequency_penalty, self.presence_penalty, self.max_output_tokens, self.stops,
+				self.store_messages, self.include, self.tools, self.allowed_domains,
+				self.vector_store_ids, self.max_tools, self.tool_choice, self.parallel_tools,
+				self.previous_id, self.reasoning, self.response_format, self.response_schema )
 			if self.instructions:
 				self.chat.append( system( self.instructions ) )
 			
@@ -880,8 +899,6 @@ class Chat( Grok ):
 				self.append_context( self.context )
 			self.chat.append( user( self.prompt ) )
 			if self.stream:
-				self.parts = [ ]
-				self.response = None
 				for response, chunk in self.chat.stream( ):
 					self.response = response
 					self.chunk_content = chunk.content
@@ -1324,8 +1341,7 @@ class Images( Grok ):
 			Logger( ).write( exception )
 			raise exception
 	
-	def generate( self, prompt: str, model: str, number: int=1,
-		aspect_ratio: str='auto' ) -> Any:
+	def generate( self, prompt: str, model: str, number: int=1, aspect_ratio: str='auto' ) -> Any:
 		"""Generate images.
 		
 		Purpose:
@@ -1435,8 +1451,7 @@ class Images( Grok ):
 			Logger( ).write( exception )
 			raise exception
 	
-	def edit( self, prompt: str, model: str, path: str='', image_url: str='',
-		aspect_ratio: str='auto', number: int=1 ) -> Any:
+	def edit( self, prompt: str, model: str, path: str='', image_url: str='', aspect_ratio: str='auto', number: int=1 ) -> Any:
 		"""Edit an image.
 		
 		Purpose:
@@ -1780,8 +1795,7 @@ class Files( Grok ):
 			Logger( ).write( exception )
 			raise exception
 	
-	def upload( self, file_path: str, file_name: str='', purpose: str='assistants',
-		expires_after: int=0 ) -> Dict[ str, Any ]:
+	def upload( self, file_path: str, file_name: str='', purpose: str='assistants', expires_after: int=0 ) -> Dict[ str, Any ]:
 		"""Upload a file.
 		
 		Purpose:
@@ -2106,11 +2120,7 @@ class Files( Grok ):
 			Logger( ).write( exception )
 			raise exception
 	
-	def summarize( self, file_id: str, prompt: str, model: str, instruct: str='',
-		temperature: Optional[ float ]=None, top_p: Optional[ float ]=None, frequency: float=0.0, presence: float=0.0,
-		max_tokens: int=0, store: bool = False, stream: bool = False,
-		include: Optional[ List[ str ] ]=None, previous_id: str='',
-		stream_handler: Any=None ) -> str:
+	def summarize( self, file_id: str, prompt: str, model: str, instruct: str='', temperature: Optional[ float ]=None, top_p: Optional[ float ]=None, frequency: float=0.0, presence: float=0.0, max_tokens: int=0, store: bool = False, stream: bool = False, include: Optional[ List[ str ] ]=None, previous_id: str='', stream_handler: Any=None ) -> str:
 		"""Analyze a file.
 		
 		Purpose:
@@ -2228,11 +2238,7 @@ class Files( Grok ):
 			Logger( ).write( exception )
 			raise exception
 	
-	def search( self, file_id: str, query: str, model: str, instruct: str='',
-		temperature: Optional[ float ]=None, top_p: Optional[ float ]=None, frequency: float=0.0, presence: float=0.0,
-		max_tokens: int=0, store: bool = False, stream: bool = False,
-		include: Optional[ List[ str ] ]=None, previous_id: str='',
-		stream_handler: Any=None ) -> str:
+	def search( self, file_id: str, query: str, model: str, instruct: str='', temperature: Optional[ float ]=None, top_p: Optional[ float ]=None, frequency: float=0.0, presence: float=0.0, max_tokens: int=0, store: bool = False, stream: bool = False, include: Optional[ List[ str ] ]=None, previous_id: str='', stream_handler: Any=None ) -> str:
 		"""Search a file.
 		
 		Purpose:
@@ -2511,8 +2517,7 @@ class TTS( Grok ):
 		"""
 		return [ 32000, 64000, 96000, 128000, 192000, ]
 	
-	def build_output_format( self, output_format: str | Dict[ str, Any ] = 'mp3',
-		sample_rate: int=24000, bit_rate: int=128000 ) -> Dict[ str, Any ]:
+	def build_output_format( self, output_format: str | Dict[ str, Any ] = 'mp3', sample_rate: int=24000, bit_rate: int=128000 ) -> Dict[ str, Any ]:
 		"""Build output-format configuration.
 		
 		Purpose:
@@ -2621,11 +2626,7 @@ class TTS( Grok ):
 			Logger( ).write( exception )
 			raise exception
 	
-	def create_speech( self, text: str, language: str='en', voice_id: str='eve',
-		output_format: str | Dict[ str, Any ] = 'mp3', speed: float=1.0,
-		optimize_streaming_latency: int=0, text_normalization: bool = False,
-		sample_rate: int=24000, bit_rate: int=128000, filepath: str='', audio_path: str='',
-		with_timestamps: bool = False ) -> bytes:
+	def create_speech( self, text: str, language: str='en', voice_id: str='eve', output_format: str | Dict[ str, Any ] = 'mp3', speed: float=1.0, optimize_streaming_latency: int=0, text_normalization: bool = False, sample_rate: int=24000, bit_rate: int=128000, filepath: str='', audio_path: str='', with_timestamps: bool = False ) -> bytes:
 		"""Create speech.
 		
 		Purpose:
@@ -2901,8 +2902,7 @@ class Translation( Grok ):
 			Logger( ).write( exception )
 			raise exception
 	
-	def transcribe( self, path: str, source_language: str='', text_format: bool = False,
-		mime_type: str='', keyterm: str='' ) -> str:
+	def transcribe( self, path: str, source_language: str='', text_format: bool = False, mime_type: str='', keyterm: str='' ) -> str:
 		"""Transcribe source audio.
 		
 		Purpose:
@@ -3001,9 +3001,7 @@ class Translation( Grok ):
 			Logger( ).write( exception )
 			raise exception
 	
-	def translate( self, path: str, target_language: str, model: str, source_language: str='',
-		text_format: bool = False, mime_type: str='', keyterm: str='',
-		instruct: str='' ) -> str:
+	def translate( self, path: str, target_language: str, model: str, source_language: str='', text_format: bool = False, mime_type: str='', keyterm: str='', instruct: str='' ) -> str:
 		"""Translate spoken audio.
 		
 		Purpose:
@@ -3226,8 +3224,7 @@ class Transcription( Grok ):
 			Logger( ).write( exception )
 			raise exception
 	
-	def transcribe( self, path: str, language: str='', format: bool = False, mime_type: str='',
-		keyterm: str='' ) -> str:
+	def transcribe( self, path: str, language: str='', format: bool = False, mime_type: str='', keyterm: str='' ) -> str:
 		"""Transcribe audio.
 		
 		Purpose:
@@ -3606,7 +3603,7 @@ class Collections( Grok ):
 
 			exception = Error( e )
 			exception.module = 'grok'
-			exception.cause = 'VectorStores'
+			exception.cause = 'Collections'
 			exception.method = ('get_collection_id( self, store_id: str ) -> str')
 			Logger( ).write( exception )
 			raise exception
@@ -3642,7 +3639,7 @@ class Collections( Grok ):
 
 			exception = Error( e )
 			exception.module = 'grok'
-			exception.cause = 'VectorStores'
+			exception.cause = 'Collections'
 			exception.method = ('get_collection_name( self, collection_id: str ) -> str')
 			Logger( ).write( exception )
 			raise exception
@@ -3669,14 +3666,12 @@ class Collections( Grok ):
 
 			exception = Error( e )
 			exception.module = 'grok'
-			exception.cause = 'VectorStores'
+			exception.cause = 'Collections'
 			exception.method = ('build_management_headers( self ) -> Dict[ str, str ]')
 			Logger( ).write( exception )
 			raise exception
 	
-	def execute_management_request( self, method: str, path: str,
-		params: Optional[ Dict[ str, Any ] ]=None,
-		payload: Optional[ Dict[ str, Any ] ]=None ) -> Any:
+	def execute_management_request( self, method: str, path: str, params: Optional[ Dict[ str, Any ] ]=None, payload: Optional[ Dict[ str, Any ] ]=None ) -> Any:
 		"""Execute Management API request.
 		
 		Purpose:
@@ -3722,7 +3717,7 @@ class Collections( Grok ):
 
 			exception = Error( e )
 			exception.module = 'grok'
-			exception.cause = 'VectorStores'
+			exception.cause = 'Collections'
 			exception.method = ('execute_management_request( self, **kwargs )')
 			Logger( ).write( exception )
 			raise exception
@@ -3767,7 +3762,7 @@ class Collections( Grok ):
 
 			exception = Error( e )
 			exception.module = 'grok'
-			exception.cause = 'VectorStores'
+			exception.cause = 'Collections'
 			exception.method = ('normalize_collection( self, collection: '
 			                    'Dict[ str, Any ] ) -> Dict[ str, Any ]')
 			Logger( ).write( exception )
@@ -3807,7 +3802,7 @@ class Collections( Grok ):
 
 			exception = Error( e )
 			exception.module = 'grok'
-			exception.cause = 'VectorStores'
+			exception.cause = 'Collections'
 			exception.method = ('normalize_collection_list( self, payload: '
 			                    'Dict[ str, Any ] ) -> List[ Dict[ str, Any ] ]')
 			Logger( ).write( exception )
@@ -3856,7 +3851,7 @@ class Collections( Grok ):
 
 			exception = Error( e )
 			exception.module = 'grok'
-			exception.cause = 'VectorStores'
+			exception.cause = 'Collections'
 			exception.method = ('get_text_output( self, response: Any ) -> Any')
 			Logger( ).write( exception )
 			raise exception
@@ -3901,14 +3896,12 @@ class Collections( Grok ):
 
 			exception = Error( e )
 			exception.module = 'grok'
-			exception.cause = 'VectorStores'
+			exception.cause = 'Collections'
 			exception.method = 'create( self, **kwargs )'
 			Logger( ).write( exception )
 			raise exception
 	
-	def list( self, limit: int=100, order: str='desc', sort_by: str='collection_name',
-		pagination_token: str='', filter: str='', team_id: str='' ) -> List[
-		Dict[ str, Any ] ]:
+	def list( self, limit: int=100, order: str='desc', sort_by: str='collection_name', pagination_token: str='', filter: str='', team_id: str='' ) -> List[ Dict[ str, Any ] ]:
 		"""List collections.
 		
 		Purpose:
@@ -3956,7 +3949,7 @@ class Collections( Grok ):
 
 			exception = Error( e )
 			exception.module = 'grok'
-			exception.cause = 'VectorStores'
+			exception.cause = 'Collections'
 			exception.method = 'list( self, **kwargs )'
 			Logger( ).write( exception )
 			raise exception
@@ -3996,7 +3989,7 @@ class Collections( Grok ):
 
 			exception = Error( e )
 			exception.module = 'grok'
-			exception.cause = 'VectorStores'
+			exception.cause = 'Collections'
 			exception.method = 'retrieve( self, **kwargs )'
 			Logger( ).write( exception )
 			raise exception
@@ -4047,7 +4040,7 @@ class Collections( Grok ):
 
 			exception = Error( e )
 			exception.module = 'grok'
-			exception.cause = 'VectorStores'
+			exception.cause = 'Collections'
 			exception.method = 'update( self, **kwargs )'
 			Logger( ).write( exception )
 			raise exception
@@ -4092,13 +4085,12 @@ class Collections( Grok ):
 
 			exception = Error( e )
 			exception.module = 'grok'
-			exception.cause = 'VectorStores'
+			exception.cause = 'Collections'
 			exception.method = 'delete( self, **kwargs )'
 			Logger( ).write( exception )
 			raise exception
 	
-	def add_document( self, store_id: str, file_id: str,
-		fields: Optional[ Dict[ str, Any ] ]=None ) -> Any:
+	def add_document( self, store_id: str, file_id: str, fields: Optional[ Dict[ str, Any ] ]=None ) -> Any:
 		"""Add a document to a collection.
 		
 		Purpose:
@@ -4138,15 +4130,12 @@ class Collections( Grok ):
 
 			exception = Error( e )
 			exception.module = 'grok'
-			exception.cause = 'VectorStores'
+			exception.cause = 'Collections'
 			exception.method = 'add_document( self, **kwargs )'
 			Logger( ).write( exception )
 			raise exception
 	
-	def list_documents( self, store_id: str, limit: int=100, order: str='desc',
-		sort_by: str='name', pagination_token: str='', filter: str='', team_id: str='' ) \
-			-> \
-			List[ Dict[ str, Any ] ]:
+	def list_documents( self, store_id: str, limit: int=100, order: str='desc', sort_by: str='name', pagination_token: str='', filter: str='', team_id: str='' )  			->  			List[ Dict[ str, Any ] ]:
 		"""List collection documents.
 		
 		Purpose:
@@ -4200,13 +4189,12 @@ class Collections( Grok ):
 
 			exception = Error( e )
 			exception.module = 'grok'
-			exception.cause = 'VectorStores'
+			exception.cause = 'Collections'
 			exception.method = 'list_documents( self, **kwargs )'
 			Logger( ).write( exception )
 			raise exception
 	
-	def retrieve_document( self, store_id: str, file_id: str, team_id: str='' ) -> Dict[
-		str, Any ]:
+	def retrieve_document( self, store_id: str, file_id: str, team_id: str='' ) -> Dict[ str, Any ]:
 		"""Retrieve collection document.
 		
 		Purpose:
@@ -4245,7 +4233,7 @@ class Collections( Grok ):
 
 			exception = Error( e )
 			exception.module = 'grok'
-			exception.cause = 'VectorStores'
+			exception.cause = 'Collections'
 			exception.method = ('retrieve_document( self, **kwargs )')
 			Logger( ).write( exception )
 			raise exception
@@ -4289,7 +4277,7 @@ class Collections( Grok ):
 
 			exception = Error( e )
 			exception.module = 'grok'
-			exception.cause = 'VectorStores'
+			exception.cause = 'Collections'
 			exception.method = ('regenerate_document( self, **kwargs )')
 			Logger( ).write( exception )
 			raise exception
@@ -4334,13 +4322,12 @@ class Collections( Grok ):
 
 			exception = Error( e )
 			exception.module = 'grok'
-			exception.cause = 'VectorStores'
+			exception.cause = 'Collections'
 			exception.method = ('remove_document( self, **kwargs )')
 			Logger( ).write( exception )
 			raise exception
 	
-	def batch_get_documents( self, store_id: str, file_ids: List[ str ], team_id: str='' ) -> \
-			List[ Dict[ str, Any ] ]:
+	def batch_get_documents( self, store_id: str, file_ids: List[ str ], team_id: str='' ) ->  			List[ Dict[ str, Any ] ]:
 		"""Retrieve document metadata in a batch.
 		
 		Purpose:
@@ -4379,7 +4366,7 @@ class Collections( Grok ):
 
 			exception = Error( e )
 			exception.module = 'grok'
-			exception.cause = 'VectorStores'
+			exception.cause = 'Collections'
 			exception.method = ('batch_get_documents( self, **kwargs )')
 			Logger( ).write( exception )
 			raise exception
@@ -4429,7 +4416,7 @@ class Collections( Grok ):
 
 			exception = Error( e )
 			exception.module = 'grok'
-			exception.cause = 'VectorStores'
+			exception.cause = 'Collections'
 			exception.method = 'search( self, **kwargs )'
 			Logger( ).write( exception )
 			raise exception
@@ -4479,7 +4466,7 @@ class Collections( Grok ):
 
 			exception = Error( e )
 			exception.module = 'grok'
-			exception.cause = 'VectorStores'
+			exception.cause = 'Collections'
 			exception.method = 'survey( self, **kwargs )'
 			Logger( ).write( exception )
 			raise exception
