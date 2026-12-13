@@ -4712,9 +4712,9 @@ if mode == 'Text':
 		return { 'prompt': prompt, 'model': st.session_state.get( 'text_model', '', ),
 			'temperature': float( st.session_state.get( 'text_temperature', 0.0, ) ),
 			'format': str( st.session_state.get( 'text_response_format', '', ) or '' ),
-			'top_p': float( st.session_state.get( 'text_top_percent', 0.0, ) ),
-			'frequency': float( st.session_state.get( 'text_frequency_penalty', 0.0, ) ),
-			'presence': float( st.session_state.get( 'text_presence_penalty', 0.0, ) ),
+			'top_p': st.session_state.get( 'text_top_percent' ) or None,
+			'frequency': 0.0,
+			'presence': 0.0,
 			'max_tokens': int( st.session_state.get( 'text_max_tokens', 0, ) ),
 			'stops': parse_comma_list( st.session_state.get( 'text_stops_input', '', ) ),
 			'store': bool( st.session_state.get( 'text_store', False, ) ),
@@ -4893,7 +4893,7 @@ if mode == 'Text':
 			with st.expander( label='Model Settings', icon='🧊', expanded=False,
 					width='stretch', ):
 				model_options = get_text_options( text, 'model_options', )
-				reasoning_options = get_text_options( text, 'reasoning_options', )
+				reasoning_options = list( cfg.GROK_REASONING_EFFORTS.get( st.session_state.get( 'text_model' ), ( ) ) )
 				
 				if not model_options:
 					default_model = str( getattr( text, 'model', '', ) or '' )
@@ -4942,7 +4942,7 @@ if mode == 'Text':
 				# ---------- Top-P ------------
 				with inf_c1:
 					st.slider( label='Top-P', min_value=0.0, max_value=1.0, step=0.01,
-						help=cfg.TOP_P, key='text_top_percent', )
+						help='Zero uses the provider default. Positive values set nucleus sampling.', key='text_top_percent', )
 				
 				# ---------- Temperature ------------
 				with inf_c2:
@@ -4953,12 +4953,12 @@ if mode == 'Text':
 					# ---------- Frequency Penalty ------------
 					with inf_c3:
 						st.slider( label='Frequency Penalty', min_value=-2.0, max_value=2.0,
-							step=0.01, help=cfg.FREQUENCY_PENALTY, key='text_frequency_penalty', )
+							step=0.01, help=cfg.FREQUENCY_PENALTY, key='text_frequency_penalty', disabled=True, )
 					
 					# ---------- Presence Penalty ------------
 					with inf_c4:
 						st.slider( label='Presence Penalty', min_value=-2.0, max_value=2.0,
-							step=0.01, help=cfg.PRESENCE_PENALTY, key='text_presence_penalty', )
+							step=0.01, help=cfg.PRESENCE_PENALTY, key='text_presence_penalty', disabled=True, )
 				
 				st.button( label='Reset', key='text_inference_reset', width='stretch',
 					on_click=reset_text_inference_settings, icon='🔄', )
@@ -7967,7 +7967,7 @@ elif mode == 'Document Q&A':
 			context = st.session_state.get( 'docqna_context', [ ], )
 			instructions = str( st.session_state.get( 'docqna_system_instructions', '', ) or '' )
 			temperature = float( st.session_state.get( 'docqna_temperature', 0.0, ) or 0.0 )
-			top_p = float( st.session_state.get( 'docqna_top_percent', 0.0, ) or 0.0 )
+			top_p = st.session_state.get( 'docqna_top_percent' ) or None
 			frequency = float( st.session_state.get( 'docqna_frequency_penalty', 0.0, ) or 0.0 )
 			presence = float( st.session_state.get( 'docqna_presence_penalty', 0.0, ) or 0.0 )
 			max_tokens = int( st.session_state.get( 'docqna_max_tokens', 0, ) or 0 )
@@ -9673,9 +9673,9 @@ elif mode == 'Files':
 			result = files.search( file_id=file_id, query=prompt, model=model,
 				instruct=str( st.session_state.get( 'files_system_instructions', '', ) or '' ),
 				temperature=float( st.session_state.get( 'files_temperature', 0.0, ) or 0.0 ),
-				top_p=float( st.session_state.get( 'files_top_percent', 0.0, ) or 0.0 ),
-				frequency=float( st.session_state.get( 'files_frequency_penalty', 0.0, ) or 0.0 ),
-				presence=float( st.session_state.get( 'files_presence_penalty', 0.0, ) or 0.0 ),
+				top_p=st.session_state.get( 'files_top_percent' ) or None,
+				frequency=0.0,
+				presence=0.0,
 				max_tokens=int( st.session_state.get( 'files_max_tokens', 0, ) or 0 ),
 				store=bool( st.session_state.get( 'files_store', False, ) ),
 				stream=bool( st.session_state.get( 'files_stream', False, ) ),
@@ -9908,19 +9908,19 @@ elif mode == 'Files':
 				# ----- Top-P -----
 				with req2_c1:
 					st.slider( label='Top-P', min_value=0.0, max_value=1.0, step=0.01,
-						key='files_top_percent', help=cfg.TOP_P, disabled=False, )
+						key='files_top_percent', help='Zero uses the provider default.', disabled=False, )
 				
 				# ----- Frequency -----
 				with req2_c2:
 					st.slider( label='Frequency Penalty', min_value=-2.0, max_value=2.0, step=0.01,
 						key='files_frequency_penalty', help=cfg.FREQUENCY_PENALTY,
-						disabled=False, )
+						disabled=True, )
 				
 				# ----- Presence -----
 				with req2_c3:
 					st.slider( label='Presence Penalty', min_value=-2.0, max_value=2.0, step=0.01,
 						key='files_presence_penalty', help=cfg.PRESENCE_PENALTY,
-						disabled=False, )
+						disabled=True, )
 				
 				# ----- Choice -----
 				with req2_c4:
