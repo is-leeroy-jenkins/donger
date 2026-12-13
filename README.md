@@ -9,7 +9,7 @@
   &bull;
   <a href="#-configuration">Configuration</a>
   &bull;
-  <a href="#-installation">Installation</a>
+  <a href="resources/installation.md">Installation</a>
   &bull;
   <a href="#application-features">Features</a>
   &bull;
@@ -24,7 +24,18 @@ ___
 
 [![Documentation](https://img.shields.io/badge/docs-GitHub%20Pages-0078FC?style=for-the-badge&logo=github)](https://is-leeroy-jenkins.github.io/donger/)
 
-Donger is a xAI Grok-powered, multimodal application written in Python for data, financial
+## PyPI application
+
+```powershell
+python -m pip install donger-py
+donger
+```
+
+
+See [installation](resources/installation.md) and
+[PyPI publishing](resources/pypi-release.md).
+
+The Donger is a xAI Grok-powered, multimodal application written in Python for data, financial
 and policy analysis. It combines conversational ai and structured text
 generation, image and audio workflows, document-grounded question answering,
 file analysis and Collection management, prompt engineering, and SQLite-based data administration in one
@@ -130,8 +141,8 @@ fine-tuned model directly in the current source.
 
 ## 🔑 Configuration
 
-Obtain xAI credentials using the project’s [Grok API setup instructions](https://docs.x.ai/overview,
-then configure the environment as described in the [environment setup guide](https://github.com/is-leeroy-jenkins/Donger/blob/main/resources/setup/environments.md).
+Obtain xAI credentials using the project’s [Grok API setup instructions](https://docs.x.ai/overview),
+then configure the environment as described in the [environment setup guide](https://github.com/is-leeroy-jenkins/donger/blob/main/docs/getting-started.md)) 
 
 | Variable                  | Required                 | Purpose                                                                     |
 |---------------------------|--------------------------|-----------------------------------------------------------------------------|
@@ -287,7 +298,7 @@ xAI-hosted files and Collections persist according to the xAI account and API li
 
 ## Department of War Guidance
 
-- Support for DoD-specific budget formulation, execution, audit, and compliance analysis.\
+- Support for DoD-specific budget formulation, execution, audit, and compliance analysis.
 
 - [![HuggingFace](https://huggingface.co/datasets/huggingface/badges/resolve/main/model-on-hf-sm.svg)](https://huggingface.co/leeroy-jankins/datasets)
 
