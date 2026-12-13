@@ -50,6 +50,7 @@ import pymupdf
 import requests
 from datetime import datetime
 from pydantic import BaseModel
+from urllib.parse import urlsplit
 from pathlib import Path
 from typing import Any, List, Optional, Dict, Union
 import config as cfg
@@ -1101,6 +1102,8 @@ class Images( Grok ):
 		self.resolution = 'auto'
 		self.quality = 'auto'
 		self.request = { }
+		self.suffix = ''
+		self.image_response = None
 
 	@property
 	def model_options( self ) -> List[ str ]:
@@ -1290,10 +1293,12 @@ class Images( Grok ):
 			str: Source-image MIME type.
 		
 		Raises:
-			Error: Re-raised after the exception is logged.
+			Error: Raised after logging an invalid argument or operation failure.
 		"""
 		try:
 			throw_if( 'path', path )
+			if not isinstance( path, ( str, Path ) ):
+				raise TypeError( 'path must be a local image path.' )
 			self.image_path = path
 			self.suffix = Path( self.image_path ).suffix.lower( )
 			if self.suffix in [ '.jpg', '.jpeg', ]:
@@ -1329,20 +1334,20 @@ class Images( Grok ):
 			str: Provider-ready image data URI.
 		
 		Raises:
-			Error: Re-raised after the exception is logged.
+			Error: Raised after logging an invalid argument or operation failure.
 		"""
 		try:
-			throw_if( 'path', path )
-			self.image_path = path
-			self.file_path = path
-			self.mime_type = self.get_mime_type( self.image_path )
+			self.mime_type = self.get_mime_type( path )
+			self.file_path = self.image_path
 			with open( self.image_path, 'rb' ) as source:
 				self.image_data = source.read( )
-			
+
 			throw_if( 'image_data', self.image_data )
 			self.encoded_image = base64.b64encode( self.image_data ).decode( 'utf-8' )
 			self.image_url = f'data:{self.mime_type};base64,{self.encoded_image}'
 			return self.image_url
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -1364,7 +1369,7 @@ class Images( Grok ):
 			Any: Image URL or decoded image bytes according to the selected response format.
 		
 		Raises:
-			Error: Re-raised after the exception is logged.
+			Error: Raised after logging an invalid argument or operation failure.
 		"""
 		try:
 			throw_if( 'response', response )
@@ -1372,9 +1377,11 @@ class Images( Grok ):
 			if self.response_format == 'b64_json':
 				self.output = self.image_response.image
 				throw_if( 'image_data', self.output )
-			else:
+			elif self.response_format == 'url':
 				self.output = self.image_response.url
 				throw_if( 'image_url', self.output )
+			else:
+				raise ValueError( 'response_format must be url or b64_json.' )
 			return self.output
 		except Exception as e:
 			exception = Error( e )
@@ -1384,8 +1391,7 @@ class Images( Grok ):
 			Logger( ).write( exception )
 			raise exception
 
-	def generate( self, prompt: str, model: str, number: int=1, aspect_ratio: str='auto' ,
-		resolution: str='auto', quality: str='auto', response_format: str='url' ) -> Any:
+	def generate( self, prompt: str, model: str, number: int=1, aspect_ratio: str='auto', resolution: str='auto', quality: str='auto', response_format: str='url' ) -> Any:
 		"""Generate images.
 		
 		Purpose:
@@ -1396,49 +1402,33 @@ class Images( Grok ):
 			prompt (str): Required image-generation prompt.
 			model (str): Required Grok image model.
 			number (int): Image count from 1 to 10. Defaults to 1.
-			resolution (str): Optional provider image resolution; auto omits the setting. Defaults to 'auto'.
-			quality (str): Optional provider quality; auto omits the setting. Defaults to 'auto'.
-			response_format (str): URL or base64 image output. Defaults to 'url'.
+			resolution (str): Use 1k, 2k or auto for provider defaults. Defaults to 'auto'.
+			quality (str): Use low or medium with grok-imagine-image-2.0, or auto to use provider settings. Defaults to 'auto'.
+			response_format (str): Use 'url' for URLs or 'b64_json' for decoded bytes. Defaults to 'url'.
 			aspect_ratio (str): Output-image aspect ratio. Defaults to 'auto'.
 		
 		Returns:
-			Any: Generated image output or collection of image outputs.
+			Any: A URL string, decoded bytes or a list of these results in request order.
 		
 		Raises:
-			Error: Re-raised after the exception is logged.
+			Error: Raised after logging an invalid argument or operation failure.
 		"""
 		try:
 			throw_if( 'prompt', prompt )
 			throw_if( 'model', model )
 			self.prompt = prompt
 			self.model = model
+			self.image_path = ''
+			self.file_path = ''
+			self.image_url = ''
 			self.number = number
 			self.aspect_ratio = aspect_ratio
 			self.resolution = resolution
 			self.quality = quality
 			self.response_format = response_format
-			self.response = None
-			self.output = None
-			self.outputs = [ ]
-			self.request = { 'prompt': self.prompt, 'model': self.model }
-			if self.aspect_ratio != 'auto':
-				self.request[ 'aspect_ratio' ] = self.aspect_ratio
-			if self.resolution != 'auto':
-				self.request[ 'resolution' ] = self.resolution
-			if self.quality != 'auto':
-				self.request[ 'quality' ] = self.quality
-			if self.response_format == 'b64_json':
-				self.request[ 'image_format' ] = 'base64'
-			self.client = Client( api_key=self.api_key, timeout=self.timeout )
-			if self.number > 1:
-				self.request[ 'n' ] = self.number
-				self.response = self.client.image.sample_batch( **self.request )
-				self.outputs = [ self.extract_image_output( item ) for item in self.response ]
-				self.output = self.outputs
-				return self.output
-
-			self.response = self.client.image.sample( **self.request )
-			return self.extract_image_output( self.response )
+			return self.sample_images( )
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -1464,12 +1454,18 @@ class Images( Grok ):
 			str: Generated image-analysis text.
 		
 		Raises:
-			Error: Re-raised after the exception is logged.
+			Error: Raised after logging an invalid argument or operation failure.
 		"""
 		try:
 			throw_if( 'prompt', prompt )
 			throw_if( 'path', path )
 			throw_if( 'model', model )
+			if not isinstance( prompt, str ) or model not in self.analysis_model_options:
+				raise ValueError( 'Image analysis requires text and a configured vision model.' )
+			if detail not in self.detail_options:
+				raise ValueError( 'detail must be auto, low or high.' )
+			if not isinstance( path, ( str, Path ) ) or Path( path ).stat( ).st_size > 25 * 1024 * 1024:
+				raise ValueError( 'Image analysis requires a local image of at most 25 MiB.' )
 			self.prompt = prompt
 			self.image_path = path
 			self.file_path = path
@@ -1483,6 +1479,8 @@ class Images( Grok ):
 			self.response_content = self.response.content
 			self.output_text = self.response_content or ''
 			return self.output_text
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -1491,9 +1489,7 @@ class Images( Grok ):
 			Logger( ).write( exception )
 			raise exception
 
-	def edit( self, prompt: str, model: str, path: str = '', image_url: str = '',
-		aspect_ratio: str = 'auto', number: int = 1 , resolution: str = 'auto',
-		quality: str='auto', response_format: str='url' ) -> Any:
+	def edit( self, prompt: str, model: str, path: str='', image_url: str='', aspect_ratio: str='auto', number: int=1, resolution: str='auto', quality: str='auto', response_format: str='url' ) -> Any:
 		"""Edit an image.
 		
 		Purpose:
@@ -1504,22 +1500,36 @@ class Images( Grok ):
 			prompt (str): Required image-editing instruction.
 			model (str): Required Grok image model.
 			path (str): Optional local source-image path. Defaults to ''.
-			image_url (str): Optional public source-image URL. Defaults to ''.
-			resolution (str): Optional provider image resolution; auto omits the setting. Defaults to 'auto'.
-			quality (str): Optional provider quality; auto omits the setting. Defaults to 'auto'.
-			response_format (str): URL or base64 image output. Defaults to 'url'.
+			image_url (str): Public HTTP(S) URL or base64 image data URI, exclusive of path. Defaults to ''.
+			resolution (str): Use 1k, 2k or auto for provider defaults. Defaults to 'auto'.
+			quality (str): Use low or medium with grok-imagine-image-2.0, or auto to use provider settings. Defaults to 'auto'.
+			response_format (str): Use 'url' for URLs or 'b64_json' for decoded bytes. Defaults to 'url'.
 			aspect_ratio (str): Optional output-image aspect ratio. Defaults to 'auto'.
-			number (int): Number of edited images requested. Defaults to 1.
+			number (int): Number of edited images from 1 to 10. Defaults to 1.
 		
 		Returns:
-			Any: Edited image output or collection of edited-image outputs.
+			Any: A URL string, decoded bytes or a list of these results in request order.
 		
 		Raises:
-			Error: Re-raised after the exception is logged.
+			Error: Raised after logging an invalid argument or operation failure.
 		"""
 		try:
 			throw_if( 'prompt', prompt )
 			throw_if( 'model', model )
+			if not isinstance( path, ( str, Path ) ) or not isinstance( image_url, str ):
+				raise TypeError( 'Expected a local path or an image URL.' )
+			if bool( path ) == bool( image_url ):
+				raise ValueError( 'Provide exactly one of path or image_url.' )
+			if image_url:
+				if image_url.startswith( 'data:' ):
+					header, _, data = image_url.partition( ',' )
+					if header not in [ f'data:{mime};base64' for mime in self.mime_options ]:
+						raise ValueError( 'Expected an image data URI with base64 encoding.' )
+					throw_if( 'image_data', base64.b64decode( data, validate=True ) )
+				else:
+					address = urlsplit( image_url )
+					if address.scheme not in ( 'http', 'https' ) or not address.hostname or any( c.isspace( ) for c in image_url ):
+						raise ValueError( 'Expected a public HTTP or HTTPS image URL.' )
 			self.prompt = prompt
 			self.model = model
 			self.image_path = path
@@ -1532,6 +1542,41 @@ class Images( Grok ):
 			self.resolution = resolution
 			self.quality = quality
 			self.response_format = response_format
+			return self.sample_images( )
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'grok'
+			exception.cause = 'Images'
+			exception.method = 'edit( self, **args ) -> Any:'
+			Logger( ).write( exception )
+			raise exception
+
+	def sample_images( self ) -> Any:
+		"""Submit the configured image request.
+
+		Purpose:
+			Apply the same output constraints and native SDK sampling behavior to generation
+			and editing. An image URL selects editing.
+
+		Returns:
+			Any: A URL or decoded image bytes for one result, or a list for a batch.
+
+		Raises:
+			Error: Raised after logging invalid image settings or a sampling failure.
+		"""
+		try:
+			if not isinstance( self.prompt, str ) or not self.prompt or self.model not in self.model_options:
+				raise ValueError( 'Expected a text prompt and a configured Grok image model.' )
+			if type( self.number ) is not int or not 1 <= self.number <= 10:
+				raise ValueError( 'number must be an integer from 1 to 10.' )
+			if self.aspect_ratio not in self.aspect_options or self.resolution not in self.size_options:
+				raise ValueError( 'Unsupported image aspect ratio or resolution.' )
+			if self.quality not in self.quality_options or ( self.quality != 'auto' and self.model != 'grok-imagine-image-2.0' ):
+				raise ValueError( 'Only grok-imagine-image-2.0 supports explicit low or medium quality.' )
+			if self.response_format not in self.format_options:
+				raise ValueError( 'response_format must be url or b64_json.' )
 			self.response = None
 			self.output = None
 			self.outputs = [ ]
@@ -1544,7 +1589,8 @@ class Images( Grok ):
 				self.request[ 'quality' ] = self.quality
 			if self.response_format == 'b64_json':
 				self.request[ 'image_format' ] = 'base64'
-			self.request[ 'image_url' ] = self.image_url
+			if self.image_url:
+				self.request[ 'image_url' ] = self.image_url
 			self.client = Client( api_key=self.api_key, timeout=self.timeout )
 			if self.number > 1:
 				self.request[ 'n' ] = self.number
@@ -1555,11 +1601,13 @@ class Images( Grok ):
 
 			self.response = self.client.image.sample( **self.request )
 			return self.extract_image_output( self.response )
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Images'
-			exception.method = 'edit( self, **args ) -> Any:'
+			exception.method = 'sample_images( self ) -> Any:'
 			Logger( ).write( exception )
 			raise exception
 
@@ -1574,11 +1622,12 @@ class Images( Grok ):
 		"""
 		return [ 'api_key', 'base_url', 'timeout', 'client', 'chat', 'model', 'prompt', 'number',
 			'aspect_ratio', 'image_path', 'image_url', 'file_path', 'detail', 'response', 'output',
-			'outputs', 'output_text', 'mime_type', 'model_options', 'analysis_model_options',
+			'image_response', 'encoded_image', 'response_content', 'suffix', 'resolution', 'request',
+			'response_format', 'image_data', 'quality', 'outputs', 'output_text', 'mime_type', 'model_options', 'analysis_model_options',
 			'aspect_options', 'size_options', 'quality_options', 'style_options', 'format_options',
 			'mime_options', 'detail_options', 'modality_options', 'include_options',
 			'tool_options', 'choice_options', 'reasoning_options', 'get_mime_type',
-			'build_image_url', 'extract_image_output', 'generate', 'analyze', 'edit', ]
+			'build_image_url', 'sample_images', 'extract_image_output', 'generate', 'analyze', 'edit', ]
 
 class Files( Grok ):
 	"""Provide xAI file-management and file-analysis workflows.
@@ -1603,9 +1652,9 @@ class Files( Grok ):
 		prompt (str): Prompt used by the current file-analysis request.
 		instructions (str): Optional system instruction.
 		temperature (Optional[float]): Sampling temperature from 0 to 2, or None for the model default.
-		top_percent (Optional[float]): Probability mass from 0 to 1, or None for the model default.
-		frequency_penalty (float): Frequency penalty from -2 to 2.
-		presence_penalty (float): Presence penalty from -2 to 2.
+		top_percent (Optional[float]): Nucleus probability in (0, 1]. Zero or None omits top_p.
+		frequency_penalty (float): Compatibility parameter. Only zero is supported.
+		presence_penalty (float): Compatibility parameter. Only zero is supported.
 		max_output_tokens (Optional[int]): Nonnegative token limit. Zero or None uses the provider default.
 		store_messages (bool): Indicates whether xAI stores chat messages.
 		stream (bool): Indicates whether response streaming is enabled.
@@ -1614,7 +1663,7 @@ class Files( Grok ):
 		response (Any): Latest provider response.
 		file_content (Any): Latest downloaded file content.
 		output_text (str): Text extracted from the latest file-analysis response.
-		limit (int): Maximum number of files requested by a list operation.
+		limit (int): Page size from 1 to 100 requested by a list operation.
 		pagination_token (str): Pagination token supplied to a list operation.
 		next_token (str): Pagination token returned by the latest list operation.
 		documents (Dict[str, str]): Configured document labels mapped to file identifiers.
@@ -1656,7 +1705,7 @@ class Files( Grok ):
 	response_content: Optional[ str ]
 	results: Optional[ List[ Dict[ str, Any ] ] ]
 	stream_handler: Optional[ Any ]
-	client: Optional[ Optional[ Client ] ]
+	client: Optional[ Client ]
 	api_key: Optional[ str ]
 	base_url: Optional[ str ]
 	file_path: Optional[ str ]
@@ -1685,7 +1734,7 @@ class Files( Grok ):
 	next_token: Optional[ str ]
 	documents: Optional[ Dict[ str, str ] ]
 	
-	def __init__( self, model: str = 'grok-4.3' ) -> None:
+	def __init__( self, model: str='grok-4.3' ) -> None:
 		"""Initialize instance.
 		
 		Purpose:
@@ -1699,6 +1748,8 @@ class Files( Grok ):
 			None: This method initializes object state.
 		"""
 		super( ).__init__( )
+		# The inherited content field shadows Files.content( file_id ).
+		del self.content
 		self.timeout = 3600
 		self.client = None
 		self.chat = None
@@ -1733,6 +1784,16 @@ class Files( Grok ):
 		self.metadata = { }
 		self.results = [ ]
 		self.parts = [ ]
+		self.chunk_content = ''
+		self.content_text = ''
+		self.file_data = [ ]
+		self.max_chars = 4000
+		self.payload = { }
+		self.preview = ''
+		self.query_text = ''
+		self.response_content = ''
+		self.stream_handler = None
+		self.chat_values = { }
 		self.documents = cfg.GROK_DOCUMENTS.copy( )
 
 	@property
@@ -1745,7 +1806,7 @@ class Files( Grok ):
 		Returns:
 			List[str]: Supported Grok model identifiers.
 		"""
-		return cfg.GROK_TEXT_MODELS.copy( )
+		return [ model for model in cfg.GROK_TEXT_MODELS if model != 'grok-build-0.1' ]
 
 	@property
 	def purpose_options( self ) -> List[ str ]:
@@ -1788,12 +1849,12 @@ class Files( Grok ):
 		"""Get include options.
 		
 		Purpose:
-			Returns optional xAI streaming response inclusions.
+			Lists response inclusions accepted by the native file chat client.
 		
 		Returns:
 			List[str]: Supported include values.
 		"""
-		return [ 'verbose_streaming', ]
+		return list( IncludeOptionMap )
 
 	def get_headers( self ) -> Dict[ str, str ]:
 		"""Get request headers.
@@ -1805,7 +1866,7 @@ class Files( Grok ):
 			Dict[str, str]: Provider request headers.
 		
 		Raises:
-			Error: Re-raised after the exception is logged.
+			Error: Raised after logging an invalid argument or operation failure.
 		"""
 		try:
 			self.headers = { 'Authorization': f'Bearer {self.api_key}', }
@@ -1832,7 +1893,7 @@ class Files( Grok ):
 			Dict[str, Any]: Application-facing file metadata.
 		
 		Raises:
-			Error: Re-raised after the exception is logged.
+			Error: Raised after logging an invalid argument or operation failure.
 		"""
 		try:
 			throw_if( 'file_data', file_data )
@@ -1856,7 +1917,7 @@ class Files( Grok ):
 			Logger( ).write( exception )
 			raise exception
 
-	def upload( self, file_path: str, file_name: str = '', purpose: str = 'assistants', expires_after: int = 0 ) -> Dict[ str, Any ]:
+	def upload( self, file_path: str, file_name: str='', purpose: str='assistants', expires_after: int=0 ) -> Dict[ str, Any ]:
 		"""Upload a file.
 		
 		Purpose:
@@ -1864,19 +1925,29 @@ class Files( Grok ):
 			compatibility purpose, and expiration duration.
 		
 		Args:
-			file_path (str): Required local file path.
+			file_path (str): Required local file path, up to 512 MB.
 			file_name (str): Optional uploaded filename. Defaults to ''.
 			purpose (str): Compatibility purpose value stored with the file. Defaults to 'assistants'.
-			expires_after (int): Optional expiration duration in seconds. Defaults to 0.
+			expires_after (int): Expiration in seconds from 3600 to 2592000. Zero keeps the file indefinitely. Defaults to 0.
 		
 		Returns:
 			Dict[str, Any]: Uploaded file metadata.
 		
 		Raises:
-			Error: Re-raised after the exception is logged.
+			Error: Raised after logging an invalid argument or operation failure.
 		"""
 		try:
 			throw_if( 'file_path', file_path )
+			if not isinstance( file_path, ( str, Path ) ) or not Path( file_path ).is_file( ):
+				raise ValueError( 'file_path must identify a local file.' )
+			if Path( file_path ).stat( ).st_size > 512 * 1024 * 1024:
+				raise ValueError( 'The upload exceeds the 512 MB file limit.' )
+			if not isinstance( file_name, str ) or any( c in file_name for c in '\r\n' ):
+				raise ValueError( 'file_name must be a single-line string.' )
+			if not isinstance( purpose, str ):
+				raise TypeError( 'purpose must be text.' )
+			if type( expires_after ) is not int or ( expires_after != 0 and not 3600 <= expires_after <= 2592000 ):
+				raise ValueError( 'expires_after must be zero or 3600 to 2592000 seconds.' )
 			self.file_path = file_path
 			self.file_name = file_name or Path( self.file_path ).name
 			self.purpose = purpose
@@ -1896,6 +1967,8 @@ class Files( Grok ):
 			self.metadata = self.response.json( )
 			self.file_id = self.metadata[ 'id' ]
 			return self.normalize_metadata( self.metadata )
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -1911,16 +1984,20 @@ class Files( Grok ):
 			Lists uploaded xAI files using an optional result limit and pagination token.
 		
 		Args:
-			limit (int): Maximum number of files requested. Defaults to 100.
+			limit (int): Page size from 1 to 100 requested. Defaults to 100.
 			pagination_token (str): Optional pagination token. Defaults to ''.
 		
 		Returns:
 			List[Dict[str, Any]]: Application-facing file metadata records.
 		
 		Raises:
-			Error: Re-raised after the exception is logged.
+			Error: Raised after logging an invalid argument or operation failure.
 		"""
 		try:
+			if type( limit ) is not int or not 1 <= limit <= 100:
+				raise ValueError( 'limit must be an integer from 1 to 100.' )
+			if not isinstance( pagination_token, str ) or any( c.isspace( ) for c in pagination_token ):
+				raise ValueError( 'pagination_token must be a string without whitespace.' )
 			self.limit = limit
 			self.pagination_token = pagination_token
 			self.headers = self.get_headers( )
@@ -1937,6 +2014,8 @@ class Files( Grok ):
 			self.results = [ self.normalize_metadata( item ) for item in self.file_data ]
 			self.file_ids = [ item.get( 'id', '', ) for item in self.results if item.get( 'id', '', ) ]
 			return self.results
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -1952,19 +2031,21 @@ class Files( Grok ):
 			Provides the application-compatible alias for xAI file listing.
 		
 		Args:
-			limit (int): Maximum number of files requested. Defaults to 100.
+			limit (int): Page size from 1 to 100 requested. Defaults to 100.
 			pagination_token (str): Optional pagination token. Defaults to ''.
 		
 		Returns:
 			List[Dict[str, Any]]: Application-facing file metadata records.
 		
 		Raises:
-			Error: Re-raised after the exception is logged.
+			Error: Raised after logging an invalid argument or operation failure.
 		"""
 		try:
 			self.limit = limit
 			self.pagination_token = pagination_token
 			return self.list( self.limit, self.pagination_token )
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -1986,10 +2067,12 @@ class Files( Grok ):
 			Dict[str, Any]: Application-facing file metadata.
 		
 		Raises:
-			Error: Re-raised after the exception is logged.
+			Error: Raised after logging an invalid argument or operation failure.
 		"""
 		try:
 			throw_if( 'file_id', file_id )
+			if not isinstance( file_id, str ) or file_id in ( '.', '..' ) or any( c.isspace( ) or c in '/\\?#%' for c in file_id ):
+				raise ValueError( 'file_id must be a single file identifier.' )
 			self.file_id = file_id
 			self.headers = self.get_headers( )
 			self.response = requests.get( url=(f'{self.base_url.rstrip( "/" )}/files/{self.file_id}'),
@@ -1997,6 +2080,8 @@ class Files( Grok ):
 			self.response.raise_for_status( )
 			self.metadata = self.response.json( )
 			return self.normalize_metadata( self.metadata )
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -2018,10 +2103,12 @@ class Files( Grok ):
 			bytes: Downloaded file content.
 		
 		Raises:
-			Error: Re-raised after the exception is logged.
+			Error: Raised after logging an invalid argument or operation failure.
 		"""
 		try:
 			throw_if( 'file_id', file_id )
+			if not isinstance( file_id, str ) or file_id in ( '.', '..' ) or any( c.isspace( ) or c in '/\\?#%' for c in file_id ):
+				raise ValueError( 'file_id must be a single file identifier.' )
 			self.file_id = file_id
 			self.headers = self.get_headers( )
 			self.response = requests.get( url=(f'{self.base_url.rstrip( "/" )}/files/{self.file_id}/content'),
@@ -2029,6 +2116,8 @@ class Files( Grok ):
 			self.response.raise_for_status( )
 			self.file_content = self.response.content
 			return self.file_content
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -2050,12 +2139,12 @@ class Files( Grok ):
 			bytes: Downloaded file content.
 		
 		Raises:
-			Error: Re-raised after the exception is logged.
+			Error: Raised after logging an invalid argument or operation failure.
 		"""
 		try:
-			throw_if( 'file_id', file_id )
-			self.file_id = file_id
-			return self.extract( self.file_id )
+			return self.extract( file_id )
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -2077,12 +2166,12 @@ class Files( Grok ):
 			bytes: Downloaded file content.
 		
 		Raises:
-			Error: Re-raised after the exception is logged.
+			Error: Raised after logging an invalid argument or operation failure.
 		"""
 		try:
-			throw_if( 'file_id', file_id )
-			self.file_id = file_id
-			return self.extract( self.file_id )
+			return self.extract( file_id )
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -2104,10 +2193,12 @@ class Files( Grok ):
 			Dict[str, Any]: File-deletion result.
 		
 		Raises:
-			Error: Re-raised after the exception is logged.
+			Error: Raised after logging an invalid argument or operation failure.
 		"""
 		try:
 			throw_if( 'file_id', file_id )
+			if not isinstance( file_id, str ) or file_id in ( '.', '..' ) or any( c.isspace( ) or c in '/\\?#%' for c in file_id ):
+				raise ValueError( 'file_id must be a single file identifier.' )
 			self.file_id = file_id
 			self.headers = self.get_headers( )
 			self.response = requests.delete( url=(f'{self.base_url.rstrip( "/" )}/files/{self.file_id}'),
@@ -2122,6 +2213,8 @@ class Files( Grok ):
 				'deleted': self.metadata.get( 'deleted', False, ),
 				'object': self.metadata.get( 'object', 'file.deleted', ),
 				'metadata': self.metadata, }
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -2140,11 +2233,11 @@ class Files( Grok ):
 			str: Generated response text or an empty string.
 		
 		Raises:
-			Error: Re-raised after the exception is logged.
+			Error: Raised after logging an invalid argument or operation failure.
 		"""
 		try:
 			self.output_text = ''
-			if self.response is None:
+			if self.response is None or isinstance( self.response, requests.Response ):
 				return self.output_text
 			
 			self.response_content = self.response.content
@@ -2160,11 +2253,7 @@ class Files( Grok ):
 			Logger( ).write( exception )
 			raise exception
 
-	def summarize( self, file_id: str, prompt: str, model: str, instruct: str='',
-		temperature: Optional[ float ]=None, top_p: Optional[ float ]=None,
-		frequency: float=0.0, presence: float=0.0, max_tokens: Optional[ int ]=0,
-		store: bool=False, stream: bool=False, include: Optional[ List[ str ] ]=None,
-		previous_id: str='', stream_handler: Any=None ) -> str:
+	def summarize( self, file_id: str, prompt: str, model: str, instruct: str='', temperature: Optional[ float ]=None, top_p: Optional[ float ]=None, frequency: float=0.0, presence: float=0.0, max_tokens: Optional[ int ]=0, store: bool=False, stream: bool=False, include: Optional[ List[ str ] ]=None, previous_id: str='', stream_handler: Any=None ) -> str:
 		"""Analyze a file.
 		
 		Purpose:
@@ -2177,9 +2266,9 @@ class Files( Grok ):
 			model (str): Required Grok model identifier.
 			instruct (str): Optional system instruction. Defaults to ''.
 			temperature (Optional[float]): Sampling temperature from 0 to 2, or None for the model default. Defaults to None.
-			top_p (Optional[float]): Probability mass from 0 to 1, or None for the model default. Defaults to None.
-			frequency (float): Frequency penalty from -2 to 2. Defaults to 0.0.
-			presence (float): Presence penalty from -2 to 2. Defaults to 0.0.
+			top_p (Optional[float]): Nucleus probability in (0, 1]. Zero or None omits top_p. Defaults to None.
+			frequency (float): Compatibility parameter. Only zero is supported. Defaults to 0.0.
+			presence (float): Compatibility parameter. Only zero is supported. Defaults to 0.0.
 			max_tokens (Optional[int]): Nonnegative token limit. Zero or None uses the provider default. Defaults to 0.
 			store (bool): Indicates whether xAI stores chat messages. Defaults to False.
 			stream (bool): Indicates whether response streaming is enabled. Defaults to False.
@@ -2191,12 +2280,19 @@ class Files( Grok ):
 			str: Generated file-analysis response.
 		
 		Raises:
-			Error: Re-raised after the exception is logged.
+			Error: Raised after logging an invalid argument or operation failure.
 		"""
 		try:
 			throw_if( 'file_id', file_id )
+			if not isinstance( file_id, str ) or file_id in ( '.', '..' ) or any( c.isspace( ) or c in '/\\?#%' for c in file_id ):
+				raise ValueError( 'file_id must be a single file identifier.' )
 			throw_if( 'prompt', prompt )
-			throw_if( 'model', model )
+			if not isinstance( prompt, str ) or not isinstance( instruct, str ):
+				raise TypeError( 'prompt and instruct must be text.' )
+			if not isinstance( stream, bool ):
+				raise TypeError( 'stream must be a boolean.' )
+			if stream_handler is not None and not callable( stream_handler ):
+				raise TypeError( 'stream_handler must be callable.' )
 			self.file_id = file_id
 			self.prompt = prompt
 			self.model = model
@@ -2215,29 +2311,16 @@ class Files( Grok ):
 			self.response = None
 			self.output_text = ''
 			self.parts = [ ]
-			self.chat_values = { 'model': self.model, 'store_messages': self.store_messages, }
-			if self.frequency_penalty:
-				self.chat_values[ 'frequency_penalty' ] = self.frequency_penalty
-			if self.presence_penalty:
-				self.chat_values[ 'presence_penalty' ] = self.presence_penalty
-			if self.temperature is not None:
-				self.chat_values[ 'temperature' ] = self.temperature
-			
-			if self.top_percent is not None:
-				self.chat_values[ 'top_p' ] = self.top_percent
-			
-			
-			if self.max_output_tokens is not None and self.max_output_tokens > 0:
-				self.chat_values[ 'max_tokens' ] = self.max_output_tokens
-			
-			if self.include:
-				self.chat_values[ 'include' ] = self.include
-			
-			if self.previous_response_id:
-				self.chat_values[ 'previous_response_id' ] = self.previous_response_id
-			
-			self.client = Client( api_key=self.api_key, timeout=self.timeout, )
-			self.chat = self.client.chat.create( **self.chat_values )
+			self.chunk_content = ''
+			self.response_content = ''
+			provider = Chat( )
+			provider.timeout = self.timeout
+			self.chat = provider.build_chat( model=self.model, temperature=self.temperature,
+				top_p=self.top_percent, frequency=self.frequency_penalty, presence=self.presence_penalty,
+				max_tokens=self.max_output_tokens, store=self.store_messages, include=self.include,
+				previous_id=self.previous_response_id )
+			self.client = provider.client
+			self.chat_values = provider.chat_values
 			if self.instructions:
 				self.chat.append( system( self.instructions ) )
 			
@@ -2255,20 +2338,16 @@ class Files( Grok ):
 						self.stream_handler( self.chunk_content )
 				
 				self.output_text = ''.join( self.parts )
-				
-				if not self.output_text:
-					self.output_text = self.get_output_text( )
+			else:
+				self.response = self.chat.sample( )
 
-				if self.response is not None:
-					self.previous_id = ( self.response.id or '' ) if self.store_messages else ''
-					self.previous_response_id = self.previous_id
-				
-				return self.output_text
-			
-			self.response = self.chat.sample( )
+			if self.response is None:
+				raise RuntimeError( 'xAI returned no file chat response.' )
 			self.previous_id = ( self.response.id or '' ) if self.store_messages else ''
 			self.previous_response_id = self.previous_id
-			return self.get_output_text( )
+			return self.output_text or self.get_output_text( )
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -2277,11 +2356,7 @@ class Files( Grok ):
 			Logger( ).write( exception )
 			raise exception
 
-	def search( self, file_id: str, query: str, model: str, instruct: str='',
-		temperature: Optional[ float ]=None, top_p: Optional[ float ]=None,
-		frequency: float=0.0, presence: float=0.0, max_tokens: Optional[ int ]=0,
-		store: bool=False, stream: bool=False, include: Optional[ List[ str ] ]=None,
-		previous_id: str='', stream_handler: Any=None ) -> str:
+	def search( self, file_id: str, query: str, model: str, instruct: str='', temperature: Optional[ float ]=None, top_p: Optional[ float ]=None, frequency: float=0.0, presence: float=0.0, max_tokens: Optional[ int ]=0, store: bool=False, stream: bool=False, include: Optional[ List[ str ] ]=None, previous_id: str='', stream_handler: Any=None ) -> str:
 		"""Search a file.
 		
 		Purpose:
@@ -2293,9 +2368,9 @@ class Files( Grok ):
 			model (str): Required Grok model identifier.
 			instruct (str): Optional system instruction. Defaults to ''.
 			temperature (Optional[float]): Sampling temperature from 0 to 2, or None for the model default. Defaults to None.
-			top_p (Optional[float]): Probability mass from 0 to 1, or None for the model default. Defaults to None.
-			frequency (float): Frequency penalty from -2 to 2. Defaults to 0.0.
-			presence (float): Presence penalty from -2 to 2. Defaults to 0.0.
+			top_p (Optional[float]): Nucleus probability in (0, 1]. Zero or None omits top_p. Defaults to None.
+			frequency (float): Compatibility parameter. Only zero is supported. Defaults to 0.0.
+			presence (float): Compatibility parameter. Only zero is supported. Defaults to 0.0.
 			max_tokens (Optional[int]): Nonnegative token limit. Zero or None uses the provider default. Defaults to 0.
 			store (bool): Indicates whether xAI stores chat messages. Defaults to False.
 			stream (bool): Indicates whether response streaming is enabled. Defaults to False.
@@ -2307,35 +2382,24 @@ class Files( Grok ):
 			str: Generated answer based on the attached file.
 		
 		Raises:
-			Error: Re-raised after the exception is logged.
+			Error: Raised after logging an invalid argument or operation failure.
 		"""
 		try:
-			throw_if( 'file_id', file_id )
 			throw_if( 'query', query )
-			throw_if( 'model', model )
-			self.file_id = file_id
+			if not isinstance( query, str ):
+				raise TypeError( 'query must be text.' )
 			self.query_text = query
-			self.model = model
-			self.instructions = instruct
-			self.temperature = temperature
-			self.top_percent = top_p
-			self.frequency_penalty = frequency
-			self.presence_penalty = presence
-			self.max_output_tokens = max_tokens
-			self.store_messages = store
-			self.stream = stream
-			self.include = include if include is not None else [ ]
-			self.previous_id = previous_id
-			self.stream_handler = stream_handler
 			self.prompt = ('Answer the following question using the attached file. '
 			               'Base the answer on the file content and identify any '
 			               'information the file does not provide.\n\n'
 			               f'Question: {self.query_text}')
 			
-			return self.summarize( self.file_id, self.prompt, self.model, self.instructions,
-				self.temperature, self.top_percent, self.frequency_penalty, self.presence_penalty,
-				self.max_output_tokens, self.store_messages, self.stream, self.include,
-				self.previous_id, self.stream_handler, )
+			return self.summarize( file_id=file_id, prompt=self.prompt, model=model, instruct=instruct,
+				temperature=temperature, top_p=top_p, frequency=frequency, presence=presence,
+				max_tokens=max_tokens, store=store, stream=stream, include=include,
+				previous_id=previous_id, stream_handler=stream_handler )
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -2344,7 +2408,7 @@ class Files( Grok ):
 			Logger( ).write( exception )
 			raise exception
 
-	def survey( self, file_id: str, max_chars: int = 4000 ) -> Dict[ str, Any ]:
+	def survey( self, file_id: str, max_chars: int=4000 ) -> Dict[ str, Any ]:
 		"""Survey a file.
 		
 		Purpose:
@@ -2359,10 +2423,11 @@ class Files( Grok ):
 			Dict[str, Any]: File metadata, preview text, and file identifier.
 		
 		Raises:
-			Error: Re-raised after the exception is logged.
+			Error: Raised after logging an invalid argument or operation failure.
 		"""
 		try:
-			throw_if( 'file_id', file_id )
+			if type( max_chars ) is not int or max_chars < 0:
+				raise ValueError( 'max_chars must be a nonnegative integer.' )
 			self.file_id = file_id
 			self.max_chars = max_chars
 			self.metadata = self.retrieve( self.file_id )
@@ -2388,6 +2453,8 @@ class Files( Grok ):
 				self.preview = self.content_text
 			
 			return { 'metadata': self.metadata, 'preview': self.preview, 'file_id': self.file_id, }
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -2410,7 +2477,9 @@ class Files( Grok ):
 			'temperature', 'top_percent', 'frequency_penalty', 'presence_penalty',
 			'max_output_tokens', 'store_messages', 'stream', 'include', 'previous_id',
 			'previous_response_id', 'response', 'file_content', 'output_text', 'limit',
-			'pagination_token', 'next_token', 'documents', 'model_options', 'purpose_options',
+			'stream_handler', 'payload', 'query_text', 'response_content', 'params', 'parts', 'metadata',
+			'content_text', 'max_chars', 'chunk_content', 'chat_values', 'preview', 'download_format',
+			'results', 'headers', 'file_data', 'pagination_token', 'next_token', 'documents', 'model_options', 'purpose_options',
 			'format_options', 'tool_options', 'include_options', 'get_headers',
 			'normalize_metadata', 'upload', 'list', 'list_files', 'retrieve', 'extract',
 			'download', 'content', 'delete', 'get_output_text', 'summarize', 'search', 'survey', ]
@@ -2427,13 +2496,13 @@ class TTS( Grok ):
 	Attributes:
 		api_key (str): xAI API key.
 		base_url (str): xAI REST API base URL.
-		text (str): Text converted to speech.
+		text (str): Text converted to speech, up to 60000 characters.
 		language (str): BCP-47 language code used for synthesis.
 		voice_id (str): Built-in or custom xAI voice identifier.
 		output_format (str | Dict[str, Any]): Requested audio-output configuration.
 		codec (str): Requested audio codec.
-		speed (float): Speech-speed multiplier from 0.25 to 4.
-		optimize_streaming_latency (int): Latency-optimization level.
+		speed (float): Speech-speed multiplier from 0.7 to 1.5.
+		optimize_streaming_latency (int): Latency-optimization level of 0, 1 or 2.
 		text_normalization (bool): Indicates whether written text is normalized before synthesis.
 		sample_rate (int): Requested audio sample rate.
 		bit_rate (int): Requested MP3 bit rate.
@@ -2460,7 +2529,7 @@ class TTS( Grok ):
 	text: Optional[ str ]
 	language: Optional[ str ]
 	voice_id: Optional[ str ]
-	output_format: Optional[ str | Dict[ str, Any ] ]
+	output_format: Optional[ Union[ str, Dict[ str, Any ] ] ]
 	codec: Optional[ str ]
 	speed: Optional[ float ]
 	optimize_streaming_latency: Optional[ int ]
@@ -2508,6 +2577,7 @@ class TTS( Grok ):
 		self.content_type = ''
 		self.params = { }
 		self.output_format_payload = { }
+		self.encoded_audio = ''
 		self.result = { }
 
 	@property
@@ -2521,7 +2591,9 @@ class TTS( Grok ):
 		Returns:
 			List[str]: Standard built-in xAI voice identifiers.
 		"""
-		return [ 'eve', 'ara', 'rex', 'sal', 'leo', ]
+		return [ 'eve', 'ara', 'rex', 'sal', 'leo', 'carina', 'zagan', 'helix', 'orion',
+			'luna', 'iris', 'altair', 'zenith', 'perseus', 'helios', 'lux', 'kepler', 'rigel',
+			'cosmo', 'celeste', 'ursa', 'sirius', 'lumen', 'castor', 'naksh', 'atlas', 'aurora', 'liora' ]
 
 	@property
 	def format_options( self ) -> List[ str ]:
@@ -2572,8 +2644,7 @@ class TTS( Grok ):
 		"""
 		return [ 32000, 64000, 96000, 128000, 192000, ]
 
-	def build_output_format( self, output_format: str | Dict[ str, Any ]='mp3',
-		sample_rate: Optional[ int ]=None, bit_rate: Optional[ int ]=None ) -> Dict[ str, Any ]:
+	def build_output_format( self, output_format: str | Dict[ str, Any ]='mp3', sample_rate: Optional[ int ]=None, bit_rate: Optional[ int ]=None ) -> Dict[ str, Any ]:
 		"""Build output-format configuration.
 		
 		Purpose:
@@ -2583,16 +2654,18 @@ class TTS( Grok ):
 		Args:
 			output_format (str | Dict[str, Any]): Audio codec or complete provider output
 				configuration. Dictionary rates take precedence over separate rates. Defaults to 'mp3'.
-			sample_rate (Optional[int]): Requested audio sample rate. Defaults to None.
-			bit_rate (Optional[int]): Requested MP3 bit rate. Defaults to None.
+			sample_rate (Optional[int]): Supported sample rate in Hz. None selects 24000 Hz.
+			bit_rate (Optional[int]): MP3 bit rate in bits per second. None selects 128000 for MP3.
 		
 		Returns:
 			Dict[str, Any]: Provider-ready output-format configuration.
 		
 		Raises:
-			Error: Re-raised after the exception is logged.
+			Error: Raised after logging an invalid argument or operation failure.
 		"""
 		try:
+			if not isinstance( output_format, ( str, dict ) ):
+				raise TypeError( 'output_format must be a codec or a dictionary.' )
 			self.output_format = output_format
 			self.sample_rate = sample_rate
 			self.bit_rate = bit_rate
@@ -2604,7 +2677,13 @@ class TTS( Grok ):
 			else:
 				self.codec = self.output_format
 				self.output_format_payload = { 'codec': self.codec, }
-			
+			if self.codec not in self.format_options:
+				raise ValueError( 'Unsupported speech codec.' )
+			if self.sample_rate is not None and ( type( self.sample_rate ) is not int or self.sample_rate not in self.sample_rate_options ):
+				raise ValueError( 'Unsupported audio sample rate.' )
+			if self.codec == 'mp3' and self.bit_rate is not None:
+				if type( self.bit_rate ) is not int or self.bit_rate not in self.bit_rate_options:
+					raise ValueError( 'Unsupported MP3 bit rate.' )
 			if self.sample_rate is None:
 				self.sample_rate = 24000
 				
@@ -2639,10 +2718,11 @@ class TTS( Grok ):
 			bytes: Generated audio bytes.
 		
 		Raises:
-			Error: Re-raised after the exception is logged.
+			Error: Raised after logging an invalid argument or operation failure.
 		"""
 		try:
 			throw_if( 'response', self.response )
+			self.encoded_audio = ''
 			self.audio = b''
 			self.result = { }
 			self.audio_timestamps = None
@@ -2670,11 +2750,7 @@ class TTS( Grok ):
 			Logger( ).write( exception )
 			raise exception
 
-	def create_speech( self, text: str, language: str='en', voice_id: str='eve',
-		output_format: str | Dict[ str, Any ]='mp3', speed: float=1.0,
-		optimize_streaming_latency: int=0, text_normalization: bool=False,
-		sample_rate: Optional[ int ]=None, bit_rate: Optional[ int ]=None, filepath: str='',
-		audio_path: str='', with_timestamps: bool=False ) -> bytes:
+	def create_speech( self, text: str, language: str='en', voice_id: str='eve', output_format: str | Dict[ str, Any ]='mp3', speed: float=1.0, optimize_streaming_latency: int=0, text_normalization: bool=False, sample_rate: Optional[ int ]=None, bit_rate: Optional[ int ]=None, filepath: str='', audio_path: str='', with_timestamps: bool=False ) -> bytes:
 		"""Create speech.
 		
 		Purpose:
@@ -2683,17 +2759,17 @@ class TTS( Grok ):
 			MP3 bit rate, speed, normalization, latency, and timestamp controls.
 		
 		Args:
-			text (str): Required text converted to speech.
+			text (str): Required speech input of at most 60000 characters.
 			language (str): BCP-47 language code or auto. Defaults to 'en'.
 			voice_id (str): Built-in or custom xAI voice identifier. Defaults to 'eve'.
 			output_format (str | Dict[str, Any]): Audio codec or complete provider output
 				configuration. Dictionary rates take precedence over separate rates. Defaults to 'mp3'.
-			speed (float): Speech-speed multiplier from 0.25 to 4. Defaults to 1.0.
-			optimize_streaming_latency (int): Latency-optimization level. Defaults to 0.
+			speed (float): Speech-speed multiplier from 0.7 to 1.5. Defaults to 1.0.
+			optimize_streaming_latency (int): Latency-optimization level of 0, 1 or 2. Defaults to 0.
 			text_normalization (bool): Indicates whether written text is normalized before
 				synthesis. Defaults to False.
-			sample_rate (Optional[int]): Requested audio sample rate. Defaults to None.
-			bit_rate (Optional[int]): Requested MP3 bit rate. Defaults to None.
+			sample_rate (Optional[int]): Supported sample rate in Hz. None selects 24000 Hz.
+			bit_rate (Optional[int]): MP3 bit rate in bits per second. None selects 128000 for MP3.
 			filepath (str): Optional local output path. Defaults to ''.
 			audio_path (str): Fallback destination when filepath is empty. Defaults to ''.
 			with_timestamps (bool): Indicates whether character timing metadata is requested. Defaults to False.
@@ -2702,10 +2778,26 @@ class TTS( Grok ):
 			bytes: Generated audio bytes.
 		
 		Raises:
-			Error: Re-raised after the exception is logged.
+			Error: Raised after logging an invalid argument or operation failure.
 		"""
 		try:
 			throw_if( 'text', text )
+			throw_if( 'language', language )
+			throw_if( 'voice_id', voice_id )
+			if not isinstance( text, str ) or len( text ) > 60000:
+				raise ValueError( 'text must contain at most 60000 characters.' )
+			if not isinstance( language, str ) or language.casefold( ) not in ( code.casefold( ) for code in self.language_options ):
+				raise ValueError( 'Select a supported speech language or auto.' )
+			if not isinstance( voice_id, str ) or any( c.isspace( ) for c in voice_id ):
+				raise ValueError( 'Expected a built-in or custom voice identifier.' )
+			if type( speed ) not in ( int, float ) or not 0.7 <= speed <= 1.5:
+				raise ValueError( 'speed must be between 0.7 and 1.5.' )
+			if type( optimize_streaming_latency ) is not int or optimize_streaming_latency not in ( 0, 1, 2 ):
+				raise ValueError( 'optimize_streaming_latency must be 0, 1 or 2.' )
+			if not isinstance( text_normalization, bool ) or not isinstance( with_timestamps, bool ):
+				raise TypeError( 'text_normalization and with_timestamps must be booleans.' )
+			if not isinstance( filepath, ( str, Path ) ) or not isinstance( audio_path, ( str, Path ) ):
+				raise TypeError( 'Expected a local speech output path.' )
 			self.response = None
 			self.audio = b''
 			self.result = { }
@@ -2727,7 +2819,7 @@ class TTS( Grok ):
 			self.build_output_format( self.output_format, self.sample_rate, self.bit_rate )
 			self.params = { 'text': self.text, 'language': self.language, 'voice_id': self.voice_id,
 				'output_format': self.output_format_payload, 'speed': self.speed,
-				'optimize_streaming_latency': (self.optimize_streaming_latency),
+				'optimize_streaming_latency': self.optimize_streaming_latency,
 				'text_normalization': self.text_normalization,
 				'with_timestamps': self.with_timestamps, }
 			self.response = requests.post( url=(f'{self.base_url.rstrip( "/" )}/tts'),
@@ -2741,6 +2833,8 @@ class TTS( Grok ):
 					target.write( self.audio )
 			
 			return self.audio
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -2761,7 +2855,8 @@ class TTS( Grok ):
 		return [ 'api_key', 'base_url', 'timeout', 'text', 'language', 'voice_id', 'output_format',
 			'codec', 'speed', 'optimize_streaming_latency', 'text_normalization', 'sample_rate',
 			'bit_rate', 'with_timestamps', 'audio_path', 'filepath', 'response', 'audio',
-			'audio_timestamps', 'duration', 'content_type', 'params', 'voice_options',
+			'output_format_payload', 'encoded_audio', 'result', 'audio_timestamps', 'duration',
+			'content_type', 'params', 'voice_options',
 			'format_options', 'language_options', 'sample_rate_options', 'bit_rate_options',
 			'build_output_format', 'extract_audio', 'create_speech', ]
 
