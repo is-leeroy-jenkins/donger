@@ -58,18 +58,28 @@ def encode_image( image_path: str ) -> str:
 	"""Encode image.
 	
 	Purpose:
-	    Performs the encode_image workflow using the inputs supplied by the caller and the current
-	    runtime configuration. The function keeps this behavior isolated so related UI, provider,
-	    and
-	    data-processing paths can call it consistently.
+	    Reads a local image file and returns its base64-encoded text.
 	
 	Args:
-	    image_path (str): Image path value used by the operation.
+	    image_path (str): Required local image file path.
 	
 	Returns:
-	    str: Return value produced by the operation."""
-	with open( image_path, "rb" ) as image_file:
-		return base64.b64encode( image_file.read( ) ).decode( 'utf-8' )
+	    str: Base64-encoded image content.
+	
+	Raises:
+	    Error: Logged file-access or argument error.
+	"""
+	try:
+		throw_if( 'path', image_path )
+		with open( image_path, 'rb' ) as image_file:
+			return base64.b64encode( image_file.read( ) ).decode( 'utf-8' )
+	except Exception as e:
+		exception = Error( e )
+		exception.module = 'grok'
+		exception.cause = 'encode_image'
+		exception.method = 'encode_image( image_path: str ) -> str'
+		Logger( ).write( exception )
+		raise exception
 
 def throw_if( name: str, value: object ) -> None:
 	"""Throw if.
@@ -112,52 +122,10 @@ def throw_if( name: str, value: object ) -> None:
 	if name in ( 'image_data', 'audio' ) and not isinstance( value, bytes ):
 		raise TypeError( f'Argument "{name}" must contain bytes.' )
 
-	if name == 'limit' and ( type( value ) is not int or not 1 <= value <= 100 ):
-		raise ValueError( 'limit must be an integer between 1 and 100.' )
-
-	if name == 'number' and ( type( value ) is not int or not 1 <= value <= 10 ):
-		raise ValueError( 'number must be an integer between 1 and 10.' )
 
 	if name == 'speech_text' and ( not isinstance( value, str ) or len( value ) > 60000 ):
 		raise ValueError( 'text must not exceed 60000 characters.' )
 
-	if name == 'speed' and ( type( value ) not in ( int, float ) or not 0.7 <= value <= 1.5 ):
-		raise ValueError( 'speed must be between 0.7 and 1.5.' )
-
-	if name == 'optimize_streaming_latency' and (
-		type( value ) is not int or value not in ( 0, 1, 2 ) ):
-		raise ValueError( 'Invalid streaming latency optimization level.' )
-
-	if name in ( 'text_normalization', 'with_timestamps' ) and type( value ) is not bool:
-		raise TypeError( f'Argument "{name}" must be a Boolean.' )
-
-	# Optional Inference Constraints
-	if name == 'inference':
-		if not isinstance( value, dict ):
-			raise TypeError( 'Expected inference configuration.' )
-		temperature = value.get( 'temperature' )
-		top_p = value.get( 'top_p' )
-		if temperature is not None and ( type( temperature ) not in ( int, float ) or not 0 <= temperature <= 2 ):
-			raise ValueError( 'temperature must be between 0 and 2.' )
-		if top_p is not None and ( type( top_p ) not in ( int, float ) or not 0 < top_p <= 1 ):
-			raise ValueError( 'top_p must be greater than 0 and at most 1.' )
-		for key in ( 'frequency', 'presence' ):
-			penalty = value.get( key, 0.0 )
-			if type( penalty ) not in ( int, float ) or penalty != 0:
-				raise ValueError( f'{key} penalties are unsupported by the current model catalog.' )
-		for key in ( 'max_tokens', 'max_tools' ):
-			count = value.get( key, 0 )
-			if type( count ) is not int or count < 0:
-				raise ValueError( f'{key} must be a nonnegative integer.' )
-		for key in ( 'store', 'stream', 'is_parallel' ):
-			flag = value.get( key, False )
-			if type( flag ) is not bool:
-				raise TypeError( f'{key} must be a Boolean.' )
-		stops = value.get( 'stops' )
-		if stops is not None and ( not isinstance( stops, list ) or len( stops ) > 4 or any( not isinstance( item, str ) or not item for item in stops ) ):
-			raise ValueError( 'stops must contain nonempty strings.' )
-		if stops and ( value.get( 'model' ) in cfg.GROK_REASONING_EFFORTS or value.get( 'model' ) == 'grok-4.20-0309-reasoning' ) and value.get( 'reasoning' ) != 'none':
-			raise ValueError( 'Stop sequences are unsupported with reasoning enabled.' )
 
 	if name == 'tool_name' and value not in ( 'web_search', 'x_search', 'collections_search', 'code_execution' ):
 		raise ValueError( f'Unsupported tool: {value}' )
@@ -183,12 +151,6 @@ def throw_if( name: str, value: object ) -> None:
 		if not isinstance( content, str ) or not content.strip( ):
 			raise ValueError( 'Conversation messages must contain nonempty text.' )
 
-	if name == 'reasoning_effort':
-		if not isinstance( value, tuple ) or len( value ) != 2:
-			raise TypeError( 'Expected a model and reasoning effort.' )
-		model, effort = value
-		if effort not in cfg.GROK_REASONING_EFFORTS.get( model, ( ) ):
-			raise ValueError( f'Reasoning effort {effort!r} is unsupported for {model}.' )
 
 class Grok( ):
 	"""Grok class.
@@ -520,7 +482,7 @@ class Chat( Grok ):
 			Logger( ).write( exception )
 			raise exception
 	
-	def build_tools( self, tools: Optional[ List[ Any ] ]=None,  allowed_domains: Optional[ List[ str ] ]=None,  vector_store_ids: Optional[ List[ str ] ]=None ) -> List[ Any ]:
+	def build_tools( self, tools: Optional[ List[ Any ] ]=None, allowed_domains: Optional[ List[ str ] ]=None, vector_store_ids: Optional[ List[ str ] ]=None ) -> List[ Any ]:
 		"""Build provider tools.
 		
 		Purpose:
@@ -679,12 +641,6 @@ class Chat( Grok ):
 			self.reasoning = reasoning
 			self.response_format = self.build_response_format( format, response_schema, )
 			self.tool_objects = self.build_tools( tools, allowed_domains, vector_store_ids, )
-			throw_if( 'inference', { 'model': self.model, 'temperature': self.temperature,
-				'top_p': self.top_percent, 'frequency': self.frequency_penalty,
-				'presence': self.presence_penalty, 'max_tokens': self.max_output_tokens,
-				'max_tools': self.max_tools, 'store': self.store_messages,
-				'is_parallel': self.parallel_tools, 'stops': self.stops,
-				'reasoning': self.reasoning } )
 			self.chat_values = { 'model': self.model, 'store_messages': self.store_messages, }
 			if self.temperature is not None:
 				self.chat_values[ 'temperature' ] = (self.temperature)
@@ -718,7 +674,6 @@ class Chat( Grok ):
 				self.chat_values[ 'previous_response_id' ] = (self.previous_response_id)
 			
 			if self.reasoning:
-				throw_if( 'reasoning_effort', ( self.model, self.reasoning ) )
 				self.chat_values[ 'reasoning_effort' ] = self.reasoning
 			
 			if self.response_format is not None:
@@ -1322,17 +1277,12 @@ class Images( Grok ):
 		"""
 		try:
 			throw_if( 'response', response )
-			self.response_url = getattr( response, 'url', '', )
-			if self.response_url:
-				self.output = self.response_url
-				return self.output
+			try:
+				self.output = response.url
+			except ValueError:
+				self.output = response.image
 			
-			self.response_base64 = getattr( response, 'b64_json', '', )
-			if self.response_base64:
-				self.output = base64.b64decode( self.response_base64 )
-				return self.output
-			
-			raise ValueError( 'The provider returned no usable image output.' )
+			return self.output
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -1365,7 +1315,6 @@ class Images( Grok ):
 			throw_if( 'model', model )
 			self.prompt = prompt
 			self.model = model
-			throw_if( 'number', number )
 			self.number = number
 			self.aspect_ratio = aspect_ratio
 			self.client = Client( api_key=self.api_key, timeout=self.timeout, )
@@ -1441,7 +1390,7 @@ class Images( Grok ):
 			self.chat.append( user( self.prompt, image( self.image_url, detail=self.detail, ), ) )
 			self.response = self.chat.sample( )
 			self.response_content = self.response.content
-			self.output_text = str( self.response_content or '' ).strip( )
+			self.output_text = self.response_content or ''
 			return self.output_text
 		except Exception as e:
 			exception = Error( e )
@@ -1481,7 +1430,6 @@ class Images( Grok ):
 			self.file_path = path
 			self.image_url = image_url
 			self.aspect_ratio = aspect_ratio
-			throw_if( 'number', number )
 			self.number = number
 			if not self.image_url:
 				throw_if( 'path', self.image_path )
@@ -1862,7 +1810,6 @@ class Files( Grok ):
 			Error: Re-raised after the exception is logged.
 		"""
 		try:
-			throw_if( 'limit', limit )
 			self.limit = limit
 			self.pagination_token = pagination_token
 			self.headers = self.get_headers( )
@@ -2171,10 +2118,6 @@ class Files( Grok ):
 			self.response = None
 			self.output_text = ''
 			self.parts = [ ]
-			throw_if( 'inference', { 'model': self.model, 'temperature': self.temperature,
-				'top_p': self.top_percent, 'frequency': self.frequency_penalty,
-				'presence': self.presence_penalty, 'max_tokens': self.max_output_tokens,
-				'store': self.store_messages, 'stream': self.stream } )
 			self.chat_values = { 'model': self.model, 'store_messages': self.store_messages, }
 			if self.temperature is not None:
 				self.chat_values[ 'temperature' ] = (self.temperature)
@@ -2658,16 +2601,12 @@ class TTS( Grok ):
 		"""
 		try:
 			throw_if( 'speech_text', text )
-			throw_if( 'speed', speed )
-			throw_if( 'optimize_streaming_latency', optimize_streaming_latency )
-			throw_if( 'text_normalization', text_normalization )
-			throw_if( 'with_timestamps', with_timestamps )
 			self.text = text
 			self.language = language
 			self.voice_id = voice_id
 			self.output_format = output_format
 			self.speed = speed
-			self.optimize_streaming_latency = (optimize_streaming_latency)
+			self.optimize_streaming_latency = optimize_streaming_latency
 			self.text_normalization = text_normalization
 			self.sample_rate = sample_rate
 			self.bit_rate = bit_rate
@@ -2952,7 +2891,7 @@ class Translation( Grok ):
 			
 			self.response.raise_for_status( )
 			self.result = self.response.json( )
-			self.transcript = str( self.result.get( 'text', '', ) or '' ).strip( )
+			self.transcript = self.result.get( 'text', '' ) or ''
 			self.duration = float( self.result.get( 'duration', 0.0, ) or 0.0 )
 			self.words = self.result.get( 'words', [ ], ) or [ ]
 			throw_if( 'transcript', self.transcript )
@@ -3288,14 +3227,13 @@ class Transcription( Grok ):
 			
 			if 'application/json' in self.content_type.lower( ):
 				self.result = self.response.json( )
-				self.transcript = str( self.result.get( 'text', '', ) or '' ).strip( )
-				self.language = str(
-					self.result.get( 'language', self.language, ) or self.language )
+				self.transcript = self.result.get( 'text', '' ) or ''
+				self.language = self.result.get( 'language', self.language ) or self.language
 				self.duration = float( self.result.get( 'duration', 0.0, ) or 0.0 )
 				self.words = self.result.get( 'words', [ ], ) or [ ]
 				self.channels = self.result.get( 'channels', [ ], ) or [ ]
 			else:
-				self.transcript = self.response.text.strip( )
+				self.transcript = self.response.text
 				self.result = { 'text': self.transcript, 'language': self.language,
 					'duration': self.duration, 'words': self.words, 'channels': self.channels, }
 			
@@ -3320,23 +3258,10 @@ class Transcription( Grok ):
 		
 		Returns:
 			Dict[str, Any]: Parsed transcription response.
-		
-		Raises:
-			Error: Re-raised after the exception is logged.
 		"""
-		try:
-			return self.result
-		except Exception as e:
-			if isinstance( e, Error ):
-				raise
-
-			exception = Error( e )
-			exception.module = 'grok'
-			exception.cause = 'Transcription'
-			exception.method = ('get_result( self ) -> Dict[ str, Any ]')
-			Logger( ).write( exception )
-			raise exception
+		return self.result
 	
+
 	def get_words( self ) -> List[ Dict[ str, Any ] ]:
 		"""Get word-level results.
 		
@@ -3345,23 +3270,10 @@ class Transcription( Grok ):
 		
 		Returns:
 			List[Dict[str, Any]]: Word-level transcription results.
-		
-		Raises:
-			Error: Re-raised after the exception is logged.
 		"""
-		try:
-			return self.words
-		except Exception as e:
-			if isinstance( e, Error ):
-				raise
-
-			exception = Error( e )
-			exception.module = 'grok'
-			exception.cause = 'Transcription'
-			exception.method = ('get_words( self ) -> List[ Dict[ str, Any ] ]')
-			Logger( ).write( exception )
-			raise exception
+		return self.words
 	
+
 	def get_channels( self ) -> List[ Dict[ str, Any ] ]:
 		"""Get channel-level results.
 		
@@ -3370,23 +3282,10 @@ class Transcription( Grok ):
 		
 		Returns:
 			List[Dict[str, Any]]: Channel-level transcription results.
-		
-		Raises:
-			Error: Re-raised after the exception is logged.
 		"""
-		try:
-			return self.channels
-		except Exception as e:
-			if isinstance( e, Error ):
-				raise
-
-			exception = Error( e )
-			exception.module = 'grok'
-			exception.cause = 'Transcription'
-			exception.method = ('get_channels( self ) -> List[ Dict[ str, Any ] ]')
-			Logger( ).write( exception )
-			raise exception
+		return self.channels
 	
+
 	def __dir__( self ) -> List[ str ]:
 		"""Return member names.
 		
@@ -3595,7 +3494,6 @@ class Collections( Grok ):
 			throw_if( 'store_id', store_id )
 			self.store_id = store_id
 			self.collection_id = self.collections.get( self.store_id, self.store_id )
-			throw_if( 'collection_id', self.collection_id, )
 			return self.collection_id
 		except Exception as e:
 			if isinstance( e, Error ):
@@ -3693,7 +3591,7 @@ class Collections( Grok ):
 		try:
 			throw_if( 'method', method )
 			throw_if( 'path', path )
-			self.method = method.upper( )
+			self.method = method
 			self.resource_path = path
 			self.params = (params if params is not None else { })
 			self.payload = (payload if payload is not None else { })
@@ -3787,7 +3685,7 @@ class Collections( Grok ):
 		try:
 			throw_if( 'payload', payload )
 			self.payload = payload
-			self.next_token = str( self.payload.get( 'pagination_token', '', ) or '' )
+			self.next_token = self.payload.get( 'pagination_token', '', ) or ''
 			self.collection_data = self.payload.get( 'collections', [ ], ) or [ ]
 			self.results = [ self.normalize_collection( item ) for item in self.collection_data ]
 			
@@ -3827,24 +3725,16 @@ class Collections( Grok ):
 		try:
 			throw_if( 'response', response )
 			self.response = response
-			self.output_text = self.response.content
-			
-			if self.output_text:
-				return str( self.output_text ).strip( )
-			
-			self.matches = getattr( self.response, 'matches', None, )
-			
-			if self.matches is not None:
-				return self.matches
-			
 			if isinstance( self.response, dict ):
 				if 'matches' in self.response:
 					return self.response[ 'matches' ]
 				
 				if 'content' in self.response:
 					return self.response[ 'content' ]
+				
+				return self.response
 			
-			return self.response
+			return self.response.matches
 		except Exception as e:
 			if isinstance( e, Error ):
 				raise
@@ -4135,7 +4025,7 @@ class Collections( Grok ):
 			Logger( ).write( exception )
 			raise exception
 	
-	def list_documents( self, store_id: str, limit: int=100, order: str='desc', sort_by: str='name', pagination_token: str='', filter: str='', team_id: str='' )  			->  			List[ Dict[ str, Any ] ]:
+	def list_documents( self, store_id: str, limit: int=100, order: str='desc', sort_by: str='name', pagination_token: str='', filter: str='', team_id: str='' ) -> List[ Dict[ str, Any ] ]:
 		"""List collection documents.
 		
 		Purpose:
@@ -4181,7 +4071,7 @@ class Collections( Grok ):
 			self.result = self.execute_management_request( 'GET',
 				(f'/collections/{self.collection_id}/'
 				 f'documents'), params=self.params, )
-			self.next_token = str( self.result.get( 'pagination_token', '', ) or '' )
+			self.next_token = self.result.get( 'pagination_token', '', ) or ''
 			return self.result.get( 'documents', [ ], ) or [ ]
 		except Exception as e:
 			if isinstance( e, Error ):
@@ -4327,7 +4217,7 @@ class Collections( Grok ):
 			Logger( ).write( exception )
 			raise exception
 	
-	def batch_get_documents( self, store_id: str, file_ids: List[ str ], team_id: str='' ) ->  			List[ Dict[ str, Any ] ]:
+	def batch_get_documents( self, store_id: str, file_ids: List[ str ], team_id: str='' ) -> List[ Dict[ str, Any ] ]:
 		"""Retrieve document metadata in a batch.
 		
 		Purpose:
