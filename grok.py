@@ -475,7 +475,9 @@ class Chat( Grok ):
 			Logger( ).write( exception )
 			raise exception
 
-	def build_tools( self, tools: Optional[ List[ Any ] ]=None, allowed_domains: Optional[ List[ str ] ]=None, vector_store_ids: Optional[ List[ str ] ]=None ) -> List[ Any ]:
+	def build_tools( self, tools: Optional[ List[ Any ] ]=None,
+		allowed_domains: Optional[ List[ str ] ]=None,
+		vector_store_ids: Optional[ List[ str ] ]=None ) -> List[ Any ]:
 		"""Build provider tools.
 		
 		Purpose:
@@ -622,7 +624,7 @@ class Chat( Grok ):
 				return self.response_format
 			if isinstance( self.response_format, type ) and issubclass( self.response_format, BaseModel ):
 				return self.response_format
-			raise ValueError( 'Expected text, json_object, json_schema, an xAI ResponseFormat or a Pydantic model class.' )
+			raise ValueError( 'Expected text, json_object, json_schema, an xAI ResponseFormat' )
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -631,7 +633,14 @@ class Chat( Grok ):
 			Logger( ).write( exception )
 			raise exception
 
-	def build_chat( self, model: str, temperature: Optional[ float ]=None, top_p: Optional[ float ]=None, frequency: float=0.0, presence: float=0.0, max_tokens: Optional[ int ]=0, stops: Optional[ List[ str ] ]=None, store: bool=False, include: Optional[ List[ str ] ]=None, tools: Optional[ List[ Any ] ]=None, allowed_domains: Optional[ List[ str ] ]=None, max_tools: int=0, vector_store_ids: Optional[ List[ str ] ]=None, tool_choice: Optional[ str ]='', is_parallel: bool=False, previous_id: Optional[ str ]='', reasoning: Optional[ str ]='', format: Any=None, response_schema: Any=None ) -> Any:
+	def build_chat( self, model: str, temperature: Optional[ float ]=None,
+		top_p: Optional[ float ]=None, frequency: float=0.0, presence: float=0.0,
+		max_tokens: Optional[ int ]=0, stops: Optional[ List[ str ] ]=None, store: bool=False,
+		include: Optional[ List[ str ] ]=None, tools: Optional[ List[ Any ] ]=None,
+		allowed_domains: Optional[ List[ str ] ]=None, max_tools: int=0,
+		vector_store_ids: Optional[ List[ str ] ]=None, tool_choice: Optional[ str ]='',
+		is_parallel: bool=False, previous_id: Optional[ str ]='', reasoning: Optional[ str ]='',
+		format: Any=None, response_schema: Any=None ) -> Any:
 		"""Build provider chat.
 		
 		Purpose:
@@ -844,7 +853,16 @@ class Chat( Grok ):
 			Logger( ).write( exception )
 			raise exception
 
-	def generate_text( self, prompt: str, model: str, temperature: Optional[ float ]=None, format: Any=None, top_p: Optional[ float ]=None, frequency: float=0.0, presence: float=0.0, max_tokens: Optional[ int ]=0, stops: Optional[ List[ str ] ]=None, store: bool=False, stream: bool=False, instruct: Optional[ str ]='', reasoning: Optional[ str ]='', include: Optional[ List[ str ] ]=None, tools: Optional[ List[ Any ] ]=None, allowed_domains: Optional[ List[ str ] ]=None, previous_id: Optional[ str ]='', tool_choice: Optional[ str ]='', is_parallel: bool=False, context: Optional[ List[ Dict[ str, Any ] ] ]=None, vector_store_ids: Optional[ List[ str ] ]=None, max_tools: int=0, response_schema: Any=None, stream_handler: Any=None, background: bool=False ) -> str:
+	def generate_text( self, prompt: str, model: str, temperature: Optional[ float ]=None,
+		format: Any=None, top_p: Optional[ float ]=None, frequency: float=0.0,
+		presence: float=0.0, max_tokens: Optional[ int ]=0, stops: Optional[ List[ str ] ]=None,
+		store: bool=False, stream: bool=False, instruct: Optional[ str ]='',
+		reasoning: Optional[ str ]='', include: Optional[ List[ str ] ]=None,
+		tools: Optional[ List[ Any ] ]=None, allowed_domains: Optional[ List[ str ] ]=None,
+		previous_id: Optional[ str ]='', tool_choice: Optional[ str ]='', is_parallel: bool=False,
+		context: Optional[ List[ Dict[ str, Any ] ] ]=None,
+		vector_store_ids: Optional[ List[ str ] ]=None, max_tools: int=0,
+		response_schema: Any=None, stream_handler: Any=None, background: bool=False ) -> str:
 		"""Generate text.
 		
 		Purpose:
