@@ -42,14 +42,17 @@
   ******************************************************************************************
 '''
 import base64
+import json
 import requests
 from pathlib import Path
 from typing import Any, List, Optional, Dict, Union
 import config as cfg
 from boogr import Error, Logger
+from pydantic import BaseModel
+from xai_sdk.proto import chat_pb2
 from xai_sdk import Client
 from xai_sdk.tools import web_search, x_search, collections_search, code_execution
-from xai_sdk.chat import user, system, image, file
+from xai_sdk.chat import user, system, image, file, assistant
 
 def encode_image( image_path: str ) -> str:
 	"""Encode image.
@@ -127,6 +130,58 @@ def throw_if( name: str, value: object ) -> None:
 
 	if name in ( 'text_normalization', 'with_timestamps' ) and type( value ) is not bool:
 		raise TypeError( f'Argument "{name}" must be a Boolean.' )
+
+	# Optional Inference Constraints
+	if name == 'inference':
+		if not isinstance( value, dict ):
+			raise TypeError( 'Expected inference configuration.' )
+		temperature = value.get( 'temperature' )
+		top_p = value.get( 'top_p' )
+		if temperature is not None and ( type( temperature ) not in ( int, float ) or not 0 <= temperature <= 2 ):
+			raise ValueError( 'temperature must be between 0 and 2.' )
+		if top_p is not None and ( type( top_p ) not in ( int, float ) or not 0 < top_p <= 1 ):
+			raise ValueError( 'top_p must be greater than 0 and at most 1.' )
+		for key in ( 'frequency', 'presence' ):
+			penalty = value.get( key, 0.0 )
+			if type( penalty ) not in ( int, float ) or penalty != 0:
+				raise ValueError( f'{key} penalties are unsupported by the current model catalog.' )
+		for key in ( 'max_tokens', 'max_tools' ):
+			count = value.get( key, 0 )
+			if type( count ) is not int or count < 0:
+				raise ValueError( f'{key} must be a nonnegative integer.' )
+		for key in ( 'store', 'stream', 'is_parallel' ):
+			flag = value.get( key, False )
+			if type( flag ) is not bool:
+				raise TypeError( f'{key} must be a Boolean.' )
+		stops = value.get( 'stops' )
+		if stops is not None and ( not isinstance( stops, list ) or len( stops ) > 4 or any( not isinstance( item, str ) or not item for item in stops ) ):
+			raise ValueError( 'stops must contain nonempty strings.' )
+		if stops and ( value.get( 'model' ) in cfg.GROK_REASONING_EFFORTS or value.get( 'model' ) == 'grok-4.20-0309-reasoning' ) and value.get( 'reasoning' ) != 'none':
+			raise ValueError( 'Stop sequences are unsupported with reasoning enabled.' )
+
+	if name == 'tool_name' and value not in ( 'web_search', 'x_search', 'collections_search', 'code_execution' ):
+		raise ValueError( f'Unsupported tool: {value}' )
+
+	if name == 'native_tool' and not isinstance( value, chat_pb2.Tool ):
+		raise TypeError( 'Expected an xAI SDK Tool object.' )
+
+	if name == 'response_format' and not (
+		isinstance( value, chat_pb2.ResponseFormat ) or
+		( isinstance( value, type ) and issubclass( value, BaseModel ) ) or
+		( isinstance( value, str ) and value in ( 'text', 'json_object', 'json_schema' ) ) ):
+		raise ValueError( 'Unsupported response format.' )
+
+	if name == 'response_schema' and not (
+		isinstance( value, dict ) or
+		( isinstance( value, type ) and issubclass( value, BaseModel ) ) ):
+		raise TypeError( 'Expected a JSON schema dictionary or Pydantic model class.' )
+
+	if name == 'context_message':
+		if not isinstance( value, dict ) or value.get( 'role' ) not in ( 'system', 'user', 'assistant' ):
+			raise ValueError( 'Unsupported conversation message role.' )
+		content = value.get( 'content' )
+		if not isinstance( content, str ) or not content.strip( ):
+			raise ValueError( 'Conversation messages must contain nonempty text.' )
 
 	if name == 'reasoning_effort':
 		if not isinstance( value, tuple ) or len( value ) != 2:
@@ -252,6 +307,7 @@ class Chat( Grok ):
 		max_tools (int): Maximum server-side tool turns.
 		tools (List[Any]): Application-selected tool names or tool definitions.
 		tool_objects (List[Any]): Provider-ready tool objects.
+		tool_settings (Dict[str, Any]): Current tool factory arguments.
 		reasoning (str): Requested reasoning-effort level.
 		allowed_domains (List[str]): Domains permitted for Web Search.
 		vector_store_ids (List[str]): Collection identifiers used by Collections Search.
@@ -263,8 +319,8 @@ class Chat( Grok ):
 	chat: Any
 	model: str
 	prompt: str
-	temperature: float
-	top_percent: float
+	temperature: Optional[ float ]
+	top_percent: Optional[ float ]
 	frequency_penalty: float
 	presence_penalty: float
 	max_output_tokens: int
@@ -282,6 +338,7 @@ class Chat( Grok ):
 	max_tools: int
 	tools: List[ Any ]
 	tool_objects: List[ Any ]
+	tool_settings: Dict[ str, Any ]
 	reasoning: str
 	allowed_domains: List[ str ]
 	vector_store_ids: List[ str ]
@@ -308,8 +365,8 @@ class Chat( Grok ):
 		self.chat = None
 		self.model = model
 		self.prompt = ''
-		self.temperature = 0.0
-		self.top_percent = 0.0
+		self.temperature = None
+		self.top_percent = None
 		self.frequency_penalty = 0.0
 		self.presence_penalty = 0.0
 		self.max_output_tokens = 0
@@ -328,6 +385,7 @@ class Chat( Grok ):
 		self.max_tools = 0
 		self.tools = [ ]
 		self.tool_objects = [ ]
+		self.tool_settings = { }
 		self.reasoning = ''
 		self.allowed_domains = [ ]
 		self.vector_store_ids = [ ]
@@ -465,9 +523,7 @@ class Chat( Grok ):
 			Logger( ).write( exception )
 			raise exception
 	
-	def build_tools( self, tools: Optional[ List[ Any ] ] = None,
-		allowed_domains: Optional[ List[ str ] ] = None,
-		vector_store_ids: Optional[ List[ str ] ] = None ) -> List[ Any ]:
+	def build_tools( self, tools: Optional[ List[ Any ] ] = None, allowed_domains: Optional[ List[ str ] ] = None, vector_store_ids: Optional[ List[ str ] ] = None ) -> List[ Any ]:
 		"""Build provider tools.
 		
 		Purpose:
@@ -494,40 +550,30 @@ class Chat( Grok ):
 			for selected_tool in self.tools:
 				if isinstance( selected_tool, str ):
 					self.tool_name = selected_tool
+					self.tool_settings = { }
 				elif isinstance( selected_tool, dict ):
-					self.tool_name = selected_tool.get( 'type', '' )
+					self.tool_settings = selected_tool.copy( )
+					self.tool_name = self.tool_settings.pop( 'type', '' )
 				else:
+					throw_if( 'native_tool', selected_tool )
 					self.tool_objects.append( selected_tool )
 					continue
-				
-				if not self.tool_name:
-					throw_if( 'tool_name', self.tool_name )
-				
+
+				throw_if( 'tool_name', self.tool_name )
+
 				if self.tool_name == 'web_search':
 					if self.allowed_domains:
-						self.tool_objects.append(
-							web_search( allowed_domains=self.allowed_domains, ) )
-					else:
-						self.tool_objects.append( web_search( ) )
-					
-					continue
-				
-				if self.tool_name == 'x_search':
-					self.tool_objects.append( x_search( ) )
-					continue
-				
-				if self.tool_name == 'collections_search':
-					throw_if( 'vector_store_ids', self.vector_store_ids, )
-					self.tool_objects.append(
-						collections_search( collection_ids=self.vector_store_ids, ) )
-					continue
-				
-				if self.tool_name == 'code_execution':
-					self.tool_objects.append( code_execution( ) )
-					continue
+						self.tool_settings.setdefault( 'allowed_domains', self.allowed_domains )
+					self.tool_objects.append( web_search( **self.tool_settings ) )
+				elif self.tool_name == 'x_search':
+					self.tool_objects.append( x_search( **self.tool_settings ) )
+				elif self.tool_name == 'collections_search':
+					self.tool_settings.setdefault( 'collection_ids', self.vector_store_ids )
+					throw_if( 'vector_store_ids', self.tool_settings[ 'collection_ids' ] )
+					self.tool_objects.append( collections_search( **self.tool_settings ) )
+				elif self.tool_name == 'code_execution':
+					self.tool_objects.append( code_execution( **self.tool_settings ) )
 
-				throw_if( f'Unsupported tool: {self.tool_name}', None )
-			
 			return self.tool_objects
 		except Exception as e:
 			if isinstance( e, Error ):
@@ -560,28 +606,25 @@ class Chat( Grok ):
 		try:
 			self.response_format = format
 			self.response_schema = response_schema
-			if self.response_format is None:
+			if self.response_format is None or self.response_format == '':
 				return None
-			
-			if not isinstance( self.response_format, str ):
-				return self.response_format
-			
-			self.format_name = self.response_format
-			if not self.format_name:
+
+			throw_if( 'response_format', self.response_format )
+			if self.response_format == 'text':
 				return None
-			
-			if self.format_name == 'text':
-				return None
-			
-			if self.format_name == 'json_object':
-				return { 'type': 'json_object', }
-			
-			if self.format_name == 'json_schema':
-				throw_if( 'response_schema', self.response_schema, )
-				
-				return { 'type': 'json_schema', 'json_schema': self.response_schema, }
-			
-			throw_if( f'Unsupported response format: {self.format_name}', None )
+
+			if self.response_format == 'json_object':
+				return 'json_object'
+
+			if self.response_format == 'json_schema':
+				throw_if( 'response_schema', self.response_schema )
+				if isinstance( self.response_schema, dict ):
+					return chat_pb2.ResponseFormat(
+						format_type=chat_pb2.FORMAT_TYPE_JSON_SCHEMA,
+						schema=json.dumps( self.response_schema ) )
+				return self.response_schema
+
+			return self.response_format
 		except Exception as e:
 			if isinstance( e, Error ):
 				raise
@@ -593,14 +636,7 @@ class Chat( Grok ):
 			Logger( ).write( exception )
 			raise exception
 	
-	def build_chat( self, model: str, temperature: Optional[ float ] = None, top_p: Optional[ float ] = None,
-		frequency: float = 0.0, presence: float = 0.0, max_tokens: int = 0,
-		stops: Optional[ List[ str ] ] = None, store: bool = False,
-		include: Optional[ List[ str ] ] = None, tools: Optional[ List[ Any ] ] = None,
-		allowed_domains: Optional[ List[ str ] ] = None,
-		vector_store_ids: Optional[ List[ str ] ] = None, max_tools: int = 0, tool_choice: str='',
-		is_parallel: bool = False, previous_id: str = '', reasoning: str = '', format: Any = None,
-		response_schema: Any = None ) -> Any:
+	def build_chat( self, model: str, temperature: Optional[ float ] = None, top_p: Optional[ float ] = None, frequency: float = 0.0, presence: float = 0.0, max_tokens: int = 0, stops: Optional[ List[ str ] ] = None, store: bool = False, include: Optional[ List[ str ] ] = None, tools: Optional[ List[ Any ] ] = None, allowed_domains: Optional[ List[ str ] ] = None, vector_store_ids: Optional[ List[ str ] ] = None, max_tools: int = 0, tool_choice: str='', is_parallel: bool = False, previous_id: str = '', reasoning: str = '', format: Any = None, response_schema: Any = None ) -> Any:
 		"""Build provider chat.
 		
 		Purpose:
@@ -654,6 +690,12 @@ class Chat( Grok ):
 			self.reasoning = reasoning
 			self.response_format = self.build_response_format( format, response_schema, )
 			self.tool_objects = self.build_tools( tools, allowed_domains, vector_store_ids, )
+			throw_if( 'inference', { 'model': self.model, 'temperature': self.temperature,
+				'top_p': self.top_percent, 'frequency': self.frequency_penalty,
+				'presence': self.presence_penalty, 'max_tokens': self.max_output_tokens,
+				'max_tools': self.max_tools, 'store': self.store_messages,
+				'is_parallel': self.parallel_tools, 'stops': self.stops,
+				'reasoning': self.reasoning } )
 			self.chat_values = { 'model': self.model, 'store_messages': self.store_messages, }
 			if self.temperature is not None:
 				self.chat_values[ 'temperature' ] = (self.temperature)
@@ -661,11 +703,6 @@ class Chat( Grok ):
 			if self.top_percent is not None:
 				self.chat_values[ 'top_p' ] = (self.top_percent)
 			
-			if self.frequency_penalty != 0:
-				self.chat_values[ 'frequency_penalty' ] = (self.frequency_penalty)
-			
-			if self.presence_penalty != 0:
-				self.chat_values[ 'presence_penalty' ] = (self.presence_penalty)
 			
 			if self.max_output_tokens > 0:
 				self.chat_values[ 'max_tokens' ] = (self.max_output_tokens)
@@ -685,8 +722,8 @@ class Chat( Grok ):
 			if self.tool_choice:
 				self.chat_values[ 'tool_choice' ] = (self.tool_choice)
 			
-			if self.parallel_tools:
-				self.chat_values[ 'parallel_tool_calls' ] = (self.parallel_tools)
+			if self.tool_objects:
+				self.chat_values[ 'parallel_tool_calls' ] = self.parallel_tools
 			
 			if self.previous_response_id:
 				self.chat_values[ 'previous_response_id' ] = (self.previous_response_id)
@@ -728,16 +765,12 @@ class Chat( Grok ):
 			Error: Re-raised after the exception is logged.
 		"""
 		try:
-			from xai_sdk.chat import assistant
 			self.context = (context if context is not None else [ ])
 			for item in self.context:
-				if not isinstance( item, dict ):
-					continue
+				throw_if( 'context_message', item )
 				
-				self.role = str( item.get( 'role', '', ) ).strip( ).lower( )
-				self.message_content = str( item.get( 'content', '', ) ).strip( )
-				if not self.message_content:
-					continue
+				self.role = item[ 'role' ]
+				self.message_content = item[ 'content' ]
 				
 				if self.role == 'system':
 					self.chat.append( system( self.message_content ) )
@@ -793,15 +826,7 @@ class Chat( Grok ):
 			Logger( ).write( exception )
 			raise exception
 	
-	def generate_text( self, prompt: str, model: str, temperature: Optional[ float ] = None, format: Any = None,
-		top_p: Optional[ float ] = None, frequency: float = 0.0, presence: float = 0.0, max_tokens: int = 0,
-		stops: Optional[ List[ str ] ] = None, store: bool = False, stream: bool = False,
-		instruct: str = '', reasoning: str = '', include: Optional[ List[ str ] ] = None,
-		tools: Optional[ List[ Any ] ] = None, allowed_domains: Optional[ List[ str ] ] = None,
-		previous_id: str = '', tool_choice: str = '', is_parallel: bool = False,
-		context: Optional[ List[ Dict[ str, Any ] ] ] = None,
-		vector_store_ids: Optional[ List[ str ] ] = None, max_tools: int = 0,
-		response_schema: Any = None, stream_handler: Any = None ) -> str:
+	def generate_text( self, prompt: str, model: str, temperature: Optional[ float ] = None, format: Any = None, top_p: Optional[ float ] = None, frequency: float = 0.0, presence: float = 0.0, max_tokens: int = 0, stops: Optional[ List[ str ] ] = None, store: bool = False, stream: bool = False, instruct: str = '', reasoning: str = '', include: Optional[ List[ str ] ] = None, tools: Optional[ List[ Any ] ] = None, allowed_domains: Optional[ List[ str ] ] = None, previous_id: str = '', tool_choice: str = '', is_parallel: bool = False, context: Optional[ List[ Dict[ str, Any ] ] ] = None, vector_store_ids: Optional[ List[ str ] ] = None, max_tools: int = 0, response_schema: Any = None, stream_handler: Any = None ) -> str:
 		"""Generate text.
 		
 		Purpose:
@@ -844,43 +869,24 @@ class Chat( Grok ):
 		"""
 		try:
 			throw_if( 'prompt', prompt )
-			throw_if( 'model', model )
 			self.prompt = prompt
-			self.model = model
-			self.temperature = temperature
-			self.response_format = format
-			self.top_percent = top_p
-			self.frequency_penalty = frequency
-			self.presence_penalty = presence
-			self.max_output_tokens = max_tokens
-			self.stops = (stops if stops is not None else [ ])
-			self.store_messages = store
 			self.stream = stream
 			self.instructions = instruct
-			self.reasoning = reasoning
-			self.include = (include if include is not None else [ ])
-			self.tools = (tools if tools is not None else [ ])
-			self.allowed_domains = (allowed_domains if allowed_domains is not None else [ ])
-			self.previous_id = previous_id
-			self.previous_response_id = previous_id
-			self.tool_choice = tool_choice
-			self.parallel_tools = is_parallel
-			self.context = (context if context is not None else [ ])
-			self.vector_store_ids = (vector_store_ids if vector_store_ids is not None else [ ])
-			self.max_tools = max_tools
-			self.response_schema = response_schema
 			self.stream_handler = stream_handler
-			self.chat = self.build_chat( self.model, self.temperature, self.top_percent,
-				self.frequency_penalty, self.presence_penalty, self.max_output_tokens, self.stops,
-				self.store_messages, self.include, self.tools, self.allowed_domains,
-				self.vector_store_ids, self.max_tools, self.tool_choice, self.parallel_tools,
-				self.previous_response_id, self.reasoning, self.response_format,
-				self.response_schema, )
-			
+			self.context = context if context is not None else [ ]
+			self.response = None
+			self.output_text = ''
+			self.usage = None
+			self.parts = [ ]
+			self.chat = self.build_chat( model, temperature, top_p, frequency, presence,
+				max_tokens, stops, store, include, tools, allowed_domains,
+				vector_store_ids, max_tools, tool_choice, is_parallel, previous_id,
+				reasoning, format, response_schema )
 			if self.instructions:
 				self.chat.append( system( self.instructions ) )
 			
-			self.append_context( self.context )
+			if not self.previous_response_id:
+				self.append_context( self.context )
 			self.chat.append( user( self.prompt ) )
 			if self.stream:
 				self.parts = [ ]
@@ -900,13 +906,13 @@ class Chat( Grok ):
 					self.output_text = self.get_output_text( )
 				
 				if self.response is not None:
-					self.previous_id = self.response.id or ''
+					self.previous_id = ( self.response.id or '' ) if self.store_messages else ''
 					self.previous_response_id = self.previous_id
 				
 				return self.output_text
 			
 			self.response = self.chat.sample( )
-			self.previous_id = self.response.id or ''
+			self.previous_id = ( self.response.id or '' ) if self.store_messages else ''
 			self.previous_response_id = self.previous_id
 			return self.get_output_text( )
 		except Exception as e:
@@ -2178,6 +2184,13 @@ class Files( Grok ):
 			self.previous_id = previous_id
 			self.previous_response_id = previous_id
 			self.stream_handler = stream_handler
+			self.response = None
+			self.output_text = ''
+			self.parts = [ ]
+			throw_if( 'inference', { 'model': self.model, 'temperature': self.temperature,
+				'top_p': self.top_percent, 'frequency': self.frequency_penalty,
+				'presence': self.presence_penalty, 'max_tokens': self.max_output_tokens,
+				'store': self.store_messages, 'stream': self.stream } )
 			self.chat_values = { 'model': self.model, 'store_messages': self.store_messages, }
 			if self.temperature is not None:
 				self.chat_values[ 'temperature' ] = (self.temperature)
@@ -2185,11 +2198,6 @@ class Files( Grok ):
 			if self.top_percent is not None:
 				self.chat_values[ 'top_p' ] = (self.top_percent)
 			
-			if self.frequency_penalty != 0:
-				self.chat_values[ 'frequency_penalty' ] = (self.frequency_penalty)
-			
-			if self.presence_penalty != 0:
-				self.chat_values[ 'presence_penalty' ] = (self.presence_penalty)
 			
 			if self.max_output_tokens > 0:
 				self.chat_values[ 'max_tokens' ] = (self.max_output_tokens)
@@ -2226,13 +2234,13 @@ class Files( Grok ):
 					self.output_text = self.get_output_text( )
 
 				if self.response is not None:
-					self.previous_id = self.response.id or ''
+					self.previous_id = ( self.response.id or '' ) if self.store_messages else ''
 					self.previous_response_id = self.previous_id
 				
 				return self.output_text
 			
 			self.response = self.chat.sample( )
-			self.previous_id = self.response.id or ''
+			self.previous_id = ( self.response.id or '' ) if self.store_messages else ''
 			self.previous_response_id = self.previous_id
 			return self.get_output_text( )
 		except Exception as e:

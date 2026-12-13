@@ -10,11 +10,9 @@ tiktoken
 
 # xAI Grok provider integration
 openai
-xai-sdk
+xai-sdk==1.21.0
 requests==2.32.4
 
-# grok.py currently imports ListFilesResponse from google.genai.types.
-google-genai
 
 # Document processing and local semantic retrieval
 pymupdf
@@ -29,7 +27,7 @@ sqlite-vec==0.1.9
 
 # Required transitive packages retained as explicit compatibility pins
 pydantic>=2.7,<2.10
-typing-extensions>=4.11,<5
+typing-extensions>=4.14,<5
 httpx>=0.28.1
 regex==2024.5.15
 tqdm==4.66.4
