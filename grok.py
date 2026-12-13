@@ -624,15 +624,12 @@ class Chat( Grok ):
 			Error: Re-raised after the exception is logged.
 		"""
 		try:
-			if format not in ( None, '' ):
-				throw_if( 'response_format', format )
-			if format == 'json_schema':
-				throw_if( 'response_schema', response_schema )
 			self.response_format = format
 			self.response_schema = response_schema
 			if self.response_format is None or self.response_format == '':
 				return None
 
+			throw_if( 'response_format', format )
 			if self.response_format == 'text':
 				return None
 
@@ -640,6 +637,7 @@ class Chat( Grok ):
 				return 'json_object'
 
 			if self.response_format == 'json_schema':
+				throw_if( 'response_schema', response_schema )
 				if isinstance( self.response_schema, dict ):
 					return chat_pb2.ResponseFormat(
 						format_type=chat_pb2.FORMAT_TYPE_JSON_SCHEMA,
@@ -1545,17 +1543,17 @@ class Images( Grok ):
 			throw_if( 'model', model )
 			self.prompt = prompt
 			self.model = model
+			throw_if( 'image_source', ( path, image_url ) )
 			self.image_path = path
 			self.file_path = path
 			self.image_url = image_url
-			throw_if( 'image_source', ( path, image_url ) )
 			self.aspect_ratio = aspect_ratio
 			throw_if( 'image_options', ( model, number, aspect_ratio, resolution, quality, response_format ) )
 			self.number = number
 			if not self.image_url:
 				self.image_url = self.build_image_url( self.image_path )
-			
-			throw_if( 'image_url', self.image_url )
+			else:
+				throw_if( 'image_url', image_url )
 			self.resolution = resolution
 			self.quality = quality
 			self.response_format = response_format
@@ -2647,7 +2645,7 @@ class TTS( Grok ):
 		
 		Args:
 			output_format (str | Dict[str, Any]): Audio codec or complete provider output
-				configuration. Defaults to 'mp3'.
+				configuration. Dictionary rates take precedence over separate rates. Defaults to 'mp3'.
 			sample_rate (Optional[int]): Requested audio sample rate. Defaults to None.
 			bit_rate (Optional[int]): Requested MP3 bit rate. Defaults to None.
 		
@@ -2661,14 +2659,9 @@ class TTS( Grok ):
 			self.output_format = output_format
 			self.sample_rate = sample_rate
 			self.bit_rate = bit_rate
-			self.output_format_payload = { }
 			if isinstance( self.output_format, dict ):
 				self.output_format_payload = self.output_format.copy( )
 				self.codec = self.output_format_payload.get( 'codec', 'mp3' )
-				if self.sample_rate is not None and 'sample_rate' in self.output_format_payload and self.sample_rate != self.output_format_payload[ 'sample_rate' ]:
-					throw_if( 'Conflicting sample rates', None )
-				if self.bit_rate is not None and 'bit_rate' in self.output_format_payload and self.bit_rate != self.output_format_payload[ 'bit_rate' ]:
-					throw_if( 'Conflicting bitrates', None )
 				self.sample_rate = self.output_format_payload.get( 'sample_rate', self.sample_rate )
 				self.bit_rate = self.output_format_payload.get( 'bit_rate', self.bit_rate )
 			else:
@@ -2680,19 +2673,10 @@ class TTS( Grok ):
 			if self.bit_rate is None:
 				self.bit_rate = 128000
 
-			if self.codec not in self.format_options:
-				throw_if( 'Unsupported codec', None )
-
-			if self.sample_rate not in self.sample_rate_options:
-				throw_if( 'Unsupported sample rate', None )
-
 			self.output_format_payload[ 'codec' ] = self.codec
 			self.output_format_payload[ 'sample_rate' ] = self.sample_rate
 			
 			if self.codec == 'mp3':
-				if self.bit_rate not in self.bit_rate_options:
-					throw_if( 'Unsupported MP3 bitrate', None )
-
 				self.output_format_payload[ 'bit_rate' ] = self.bit_rate
 			else:
 				self.output_format_payload.pop( 'bit_rate', None, )
@@ -2768,7 +2752,7 @@ class TTS( Grok ):
 			language (str): BCP-47 language code or auto. Defaults to 'en'.
 			voice_id (str): Built-in or custom xAI voice identifier. Defaults to 'eve'.
 			output_format (str | Dict[str, Any]): Audio codec or complete provider output
-				configuration. Defaults to 'mp3'.
+				configuration. Dictionary rates take precedence over separate rates. Defaults to 'mp3'.
 			speed (float): Speech-speed multiplier from 0.25 to 4. Defaults to 1.0.
 			optimize_streaming_latency (int): Latency-optimization level. Defaults to 0.
 			text_normalization (bool): Indicates whether written text is normalized before
@@ -2776,7 +2760,7 @@ class TTS( Grok ):
 			sample_rate (Optional[int]): Requested audio sample rate. Defaults to None.
 			bit_rate (Optional[int]): Requested MP3 bit rate. Defaults to None.
 			filepath (str): Optional local output path. Defaults to ''.
-			audio_path (str): Compatibility alias for the optional local output path. Defaults to ''.
+			audio_path (str): Fallback destination when filepath is empty. Defaults to ''.
 			with_timestamps (bool): Indicates whether character timing metadata is requested. Defaults to False.
 		
 		Returns:
@@ -2802,19 +2786,10 @@ class TTS( Grok ):
 			self.text_normalization = text_normalization
 			self.sample_rate = sample_rate
 			self.bit_rate = bit_rate
-			self.filepath = filepath
-			self.audio_path = audio_path
-			self.with_timestamps = with_timestamps
-			
-			if self.filepath and self.audio_path and self.filepath != self.audio_path:
-				throw_if( 'Conflicting audio destinations', None )
-
-			if not self.filepath:
-				self.filepath = self.audio_path
-			
+			self.filepath = filepath or audio_path
 			self.audio_path = self.filepath
-			self.output_format_payload = self.build_output_format( self.output_format,
-				self.sample_rate, self.bit_rate, )
+			self.with_timestamps = with_timestamps
+			self.build_output_format( self.output_format, self.sample_rate, self.bit_rate )
 			self.params = { 'text': self.text, 'language': self.language, 'voice_id': self.voice_id,
 				'output_format': self.output_format_payload, 'speed': self.speed,
 				'optimize_streaming_latency': (self.optimize_streaming_latency),
@@ -3155,7 +3130,7 @@ class Translation( Grok ):
 		"""
 		try:
 			throw_if( 'path', path )
-			throw_if( 'target_language', target_language, )
+			throw_if( 'target_language', target_language )
 			throw_if( 'model', model )
 			self.target_language = target_language
 			self.model = model
@@ -3183,7 +3158,7 @@ class Translation( Grok ):
 			self.chat.append( user( self.prompt ) )
 			self.response = self.chat.sample( )
 			self.translation = self.get_output_text( )
-			throw_if( 'translation', self.translation, )
+			throw_if( 'translation', self.translation )
 			return self.translation
 		except Exception as e:
 			if isinstance( e, Error ):
@@ -3395,6 +3370,7 @@ class Transcription( Grok ):
 		"""
 		try:
 			throw_if( 'path', path )
+			throw_if( 'stt_options', ( model, format, language, keyterm, multichannel ) )
 			self.transcript = ''
 			self.result = { }
 			self.words = [ ]
@@ -3410,7 +3386,6 @@ class Transcription( Grok ):
 			self.keyterm = keyterm
 			self.model = model
 			self.multichannel = multichannel
-			throw_if( 'stt_options', ( self.model, self.text_format, self.language, self.keyterm, self.multichannel ) )
 			self.file_name = Path( self.audio_path ).name
 			
 			if not self.mime_type:
@@ -3756,7 +3731,7 @@ class Collections( Grok ):
 			Error: Re-raised after the exception is logged.
 		"""
 		try:
-			throw_if( 'collection_id', collection_id, )
+			throw_if( 'collection_id', collection_id )
 			self.collection_id = collection_id
 			
 			for label, identifier in self.collections.items( ):
@@ -4087,7 +4062,7 @@ class Collections( Grok ):
 			throw_if( 'store_id', store_id )
 			self.store_id = store_id
 			self.team_id = team_id
-			self.collection_id = self.get_collection_id( self.store_id )
+			self.collection_id = self.collections.get( self.store_id, self.store_id )
 			self.params = { }
 			
 			if self.team_id:
@@ -4129,7 +4104,7 @@ class Collections( Grok ):
 			self.store_id = store_id
 			self.name = name
 			self.description = description
-			self.collection_id = self.get_collection_id( self.store_id )
+			self.collection_id = self.collections.get( self.store_id, self.store_id )
 			self.payload = { }
 			
 			if self.name:
@@ -4178,7 +4153,7 @@ class Collections( Grok ):
 			throw_if( 'store_id', store_id )
 			self.store_id = store_id
 			self.team_id = team_id
-			self.collection_id = self.get_collection_id( self.store_id )
+			self.collection_id = self.collections.get( self.store_id, self.store_id )
 			self.params = { }
 			
 			if self.team_id:
@@ -4227,7 +4202,7 @@ class Collections( Grok ):
 			self.store_id = store_id
 			self.file_id = file_id
 			self.fields = fields if fields is not None else { }
-			self.collection_id = self.get_collection_id( self.store_id )
+			self.collection_id = self.collections.get( self.store_id, self.store_id )
 			self.payload = { }
 			
 			if self.fields:
@@ -4279,7 +4254,7 @@ class Collections( Grok ):
 			self.pagination_token = pagination_token
 			self.filter = filter
 			self.team_id = team_id
-			self.collection_id = self.get_collection_id( self.store_id )
+			self.collection_id = self.collections.get( self.store_id, self.store_id )
 			self.params = { 'limit': self.limit, 'order': self.order, 'sort_by': self.sort_by, }
 			
 			if self.pagination_token:
@@ -4330,7 +4305,7 @@ class Collections( Grok ):
 			self.store_id = store_id
 			self.file_id = file_id
 			self.team_id = team_id
-			self.collection_id = self.get_collection_id( self.store_id )
+			self.collection_id = self.collections.get( self.store_id, self.store_id )
 			self.params = { }
 			
 			if self.team_id:
@@ -4374,7 +4349,7 @@ class Collections( Grok ):
 			self.store_id = store_id
 			self.file_id = file_id
 			self.team_id = team_id
-			self.collection_id = self.get_collection_id( self.store_id )
+			self.collection_id = self.collections.get( self.store_id, self.store_id )
 			self.params = { }
 			
 			if self.team_id:
@@ -4419,7 +4394,7 @@ class Collections( Grok ):
 			self.store_id = store_id
 			self.file_id = file_id
 			self.team_id = team_id
-			self.collection_id = self.get_collection_id( self.store_id )
+			self.collection_id = self.collections.get( self.store_id, self.store_id )
 			self.params = { }
 			
 			if self.team_id:
@@ -4463,7 +4438,7 @@ class Collections( Grok ):
 			self.store_id = store_id
 			self.file_ids = file_ids
 			self.team_id = team_id
-			self.collection_id = self.get_collection_id( self.store_id )
+			self.collection_id = self.collections.get( self.store_id, self.store_id )
 			self.params = { 'file_ids': self.file_ids, }
 			
 			if self.team_id:
