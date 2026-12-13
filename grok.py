@@ -1935,7 +1935,8 @@ class Files( Grok ):
 			Logger( ).write( exception )
 			raise exception
 
-	def upload( self, file_path: str, file_name: str='', purpose: str='assistants', expires_after: int=0 ) -> Dict[ str, Any ]:
+	def upload( self, file_path: str, file_name: str='', purpose: str='assistants',
+		expires_after: int=0 ) -> Dict[ str, Any ]:
 		"""Upload a file.
 		
 		Purpose:
@@ -2271,7 +2272,11 @@ class Files( Grok ):
 			Logger( ).write( exception )
 			raise exception
 
-	def summarize( self, file_id: str, prompt: str, model: str, instruct: str='', temperature: Optional[ float ]=None, top_p: Optional[ float ]=None, frequency: float=0.0, presence: float=0.0, max_tokens: Optional[ int ]=0, store: bool=False, stream: bool=False, include: Optional[ List[ str ] ]=None, previous_id: str='', stream_handler: Any=None ) -> str:
+	def summarize( self, file_id: str, prompt: str, model: str, instruct: str='',
+		temperature: Optional[ float ]=None, top_p: Optional[ float ]=None,
+		frequency: float=0.0, presence: float=0.0, max_tokens: Optional[ int ]=0,
+		store: bool=False, stream: bool=False, include: Optional[ List[ str ] ]=None,
+		previous_id: str='', stream_handler: Any=None ) -> str:
 		"""Analyze a file.
 		
 		Purpose:
@@ -2374,7 +2379,11 @@ class Files( Grok ):
 			Logger( ).write( exception )
 			raise exception
 
-	def search( self, file_id: str, query: str, model: str, instruct: str='', temperature: Optional[ float ]=None, top_p: Optional[ float ]=None, frequency: float=0.0, presence: float=0.0, max_tokens: Optional[ int ]=0, store: bool=False, stream: bool=False, include: Optional[ List[ str ] ]=None, previous_id: str='', stream_handler: Any=None ) -> str:
+	def search( self, file_id: str, query: str, model: str, instruct: str='',
+		temperature: Optional[ float ]=None, top_p: Optional[ float ]=None,
+		frequency: float=0.0, presence: float=0.0, max_tokens: Optional[ int ]=0,
+		store: bool=False, stream: bool=False, include: Optional[ List[ str ] ]=None,
+		previous_id: str='', stream_handler: Any=None ) -> str:
 		"""Search a file.
 		
 		Purpose:
@@ -2662,7 +2671,8 @@ class TTS( Grok ):
 		"""
 		return [ 32000, 64000, 96000, 128000, 192000, ]
 
-	def build_output_format( self, output_format: str | Dict[ str, Any ]='mp3', sample_rate: Optional[ int ]=None, bit_rate: Optional[ int ]=None ) -> Dict[ str, Any ]:
+	def build_output_format( self, output_format: str | Dict[ str, Any ]='mp3',
+		sample_rate: Optional[ int ]=None, bit_rate: Optional[ int ]=None ) -> Dict[ str, Any ]:
 		"""Build output-format configuration.
 		
 		Purpose:
@@ -2768,7 +2778,11 @@ class TTS( Grok ):
 			Logger( ).write( exception )
 			raise exception
 
-	def create_speech( self, text: str, language: str='en', voice_id: str='eve', output_format: str | Dict[ str, Any ]='mp3', speed: float=1.0, optimize_streaming_latency: int=0, text_normalization: bool=False, sample_rate: Optional[ int ]=None, bit_rate: Optional[ int ]=None, filepath: str='', audio_path: str='', with_timestamps: bool=False ) -> bytes:
+	def create_speech( self, text: str, language: str='en', voice_id: str='eve',
+		output_format: str | Dict[ str, Any ]='mp3', speed: float=1.0,
+		optimize_streaming_latency: int=0, text_normalization: bool=False,
+		sample_rate: Optional[ int ]=None, bit_rate: Optional[ int ]=None,
+		filepath: str='', audio_path: str='', with_timestamps: bool=False ) -> bytes:
 		"""Create speech.
 		
 		Purpose:
@@ -3060,7 +3074,8 @@ class Translation( Grok ):
 			Logger( ).write( exception )
 			raise exception
 
-	def transcribe( self, path: str, source_language: str='', text_format: bool=False, mime_type: str='', keyterm: str='' ) -> str:
+	def transcribe( self, path: str, source_language: str='', text_format: bool=False,
+		mime_type: str='', keyterm: str='' ) -> str:
 		"""Transcribe source audio.
 		
 		Purpose:
@@ -3148,7 +3163,8 @@ class Translation( Grok ):
 			Logger( ).write( exception )
 			raise exception
 
-	def translate( self, path: str, target_language: str, model: str, source_language: str='', text_format: bool=False, mime_type: str='', keyterm: str='', instruct: str='' ) -> str:
+	def translate( self, path: str, target_language: str, model: str, source_language: str='',
+		text_format: bool=False, mime_type: str='', keyterm: str='', instruct: str='' ) -> str:
 		"""Translate spoken audio.
 		
 		Purpose:
@@ -3388,7 +3404,9 @@ class Transcription( Grok ):
 			Logger( ).write( exception )
 			raise exception
 
-	def transcribe( self, path: str, language: str='', format: bool=False, mime_type: str='', keyterm: Union[ str, List[ str ] ]='', model: str='grok-voice-transcribe-2.0', multichannel: bool=False ) -> str:
+	def transcribe( self, path: str, language: str='', format: bool=False, mime_type: str='',
+		keyterm: Union[ str, List[ str ] ]='', model: str='grok-voice-transcribe-2.0',
+		multichannel: bool=False ) -> str:
 		"""Transcribe audio.
 		
 		Purpose:
