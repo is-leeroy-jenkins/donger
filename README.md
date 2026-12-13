@@ -59,13 +59,6 @@ ___
 <tr>
 <td align="center">
 <img width="190" height="1" alt=""><br>
-<a href="https://donger.blackrock-db28bf31.eastus.azurecontainerapps.io">
-<img src="https://img.shields.io/badge/Docker-App-2496ED?logo=docker&logoColor=white" alt="Docker App">
-</a>
-</td>
-
-<td align="center">
-<img width="190" height="1" alt=""><br>
 <a href="https://donger-py.streamlit.app/">
 <img src="https://img.shields.io/badge/Streamlit-App-FF4B4B?logo=streamlit&logoColor=white" alt="Streamlit App">
 </a>
