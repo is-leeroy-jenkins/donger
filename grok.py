@@ -324,7 +324,8 @@ class Chat( Grok ):
 	response: Any
 	usage: Any
 	
-	def __init__( self, model: str = 'grok-4.3' ) -> None:		"""Initialize instance.
+	def __init__( self, model: str = 'grok-4.3' ) -> None:
+		"""Initialize instance.
 		
 		Purpose:
 			Initializes xAI Grok text-generation configuration and runtime state without
@@ -374,7 +375,8 @@ class Chat( Grok ):
 		self.files = cfg.GROK_DOCUMENTS.copy( )
 	
 	@property
-	def model_options( self ) -> List[ str ]:		"""Get model options.
+	def model_options( self ) -> List[ str ]:
+		"""Get model options.
 		
 		Purpose:
 			Returns Grok text-generation models exposed by the wrapper.
@@ -385,7 +387,8 @@ class Chat( Grok ):
 		return cfg.GROK_TEXT_MODELS.copy( )
 	
 	@property
-	def include_options( self ) -> List[ str ]:		"""Get include options.
+	def include_options( self ) -> List[ str ]:
+		"""Get include options.
 		
 		Purpose:
 			Returns optional xAI SDK response inclusions exposed by the wrapper.
@@ -396,7 +399,8 @@ class Chat( Grok ):
 		return [ 'verbose_streaming', ]
 	
 	@property
-	def tool_options( self ) -> List[ str ]:		"""Get tool options.
+	def tool_options( self ) -> List[ str ]:
+		"""Get tool options.
 		
 		Purpose:
 			Returns xAI server-side tools implemented by the wrapper.
@@ -407,7 +411,8 @@ class Chat( Grok ):
 		return [ 'web_search', 'x_search', 'collections_search', 'code_execution', ]
 	
 	@property
-	def choice_options( self ) -> List[ str ]:		"""Get tool-choice options.
+	def choice_options( self ) -> List[ str ]:
+		"""Get tool-choice options.
 		
 		Purpose:
 			Returns xAI tool-selection modes exposed by the wrapper.
@@ -418,7 +423,8 @@ class Chat( Grok ):
 		return [ 'auto', 'required', 'none', ]
 	
 	@property
-	def format_options( self ) -> List[ str ]:		"""Get response-format options.
+	def format_options( self ) -> List[ str ]:
+		"""Get response-format options.
 		
 		Purpose:
 			Returns response-format selections supported by the wrapper.
@@ -429,7 +435,8 @@ class Chat( Grok ):
 		return [ 'text', 'json_object', 'json_schema', ]
 	
 	@property
-	def reasoning_options( self ) -> List[ str ]:		"""Get reasoning options.
+	def reasoning_options( self ) -> List[ str ]:
+		"""Get reasoning options.
 		
 		Purpose:
 			Returns reasoning-effort values exposed by the wrapper.
@@ -440,7 +447,8 @@ class Chat( Grok ):
 		return [ 'none', 'low', 'medium', 'high', 'xhigh', ]
 	
 	@property
-	def modality_options( self ) -> List[ str ]:		"""Get modality options.
+	def modality_options( self ) -> List[ str ]:
+		"""Get modality options.
 		
 		Purpose:
 			Returns the response modality supported by the Grok Chat wrapper.
@@ -451,7 +459,8 @@ class Chat( Grok ):
 		return [ 'text', ]
 	
 	@property
-	def media_options( self ) -> List[ str ]:		"""Get media options.
+	def media_options( self ) -> List[ str ]:
+		"""Get media options.
 		
 		Purpose:
 			Returns the media-detail selection retained by the application interface.
@@ -461,7 +470,8 @@ class Chat( Grok ):
 		"""
 		return [ 'auto', ]
 	
-	def supports_reasoning_model( self, model: str ) -> bool:		"""Determine reasoning-model support.
+	def supports_reasoning_model( self, model: str ) -> bool:
+		"""Determine reasoning-model support.
 		
 		Purpose:
 			Determines whether a required Grok model accepts an explicit reasoning-effort
@@ -490,7 +500,8 @@ class Chat( Grok ):
 			Logger( ).write( exception )
 			raise exception
 	
-	def build_tools( self, tools: Optional[ List[ Any ] ] = None, allowed_domains: Optional[ List[ str ] ] = None, vector_store_ids: Optional[ List[ str ] ] = None ) -> List[ Any ]:		"""Build provider tools.
+	def build_tools( self, tools: Optional[ List[ Any ] ] = None, allowed_domains: Optional[ List[ str ] ] = None, vector_store_ids: Optional[ List[ str ] ] = None ) -> List[ Any ]:
+		"""Build provider tools.
 		
 		Purpose:
 			Builds provider-native Web Search, X Search, Collections Search, and code-execution
@@ -562,7 +573,8 @@ class Chat( Grok ):
 			Logger( ).write( exception )
 			raise exception
 	
-	def build_response_format( self, format: Any = None, response_schema: Any = None ) -> Any:		"""Build response format.
+	def build_response_format( self, format: Any = None, response_schema: Any = None ) -> Any:
+		"""Build response format.
 		
 		Purpose:
 			Builds the provider response-format value for plain text, JSON object, or
@@ -614,7 +626,8 @@ class Chat( Grok ):
 			Logger( ).write( exception )
 			raise exception
 	
-	def build_chat( self, model: str, temperature: Optional[ float ] = None, top_p: Optional[ float ] = None, frequency: float = 0.0, presence: float = 0.0, max_tokens: int = 0, stops: Optional[ List[ str ] ] = None, store: bool = False, include: Optional[ List[ str ] ] = None, tools: Optional[ List[ Any ] ] = None, allowed_domains: Optional[ List[ str ] ] = None, vector_store_ids: Optional[ List[ str ] ] = None, max_tools: int = 0, tool_choice: str='', is_parallel: bool = False, previous_id: str = '', reasoning: str = '', format: Any = None, response_schema: Any = None ) -> Any:		"""Build provider chat.
+	def build_chat( self, model: str, temperature: Optional[ float ] = None, top_p: Optional[ float ] = None, frequency: float = 0.0, presence: float = 0.0, max_tokens: int = 0, stops: Optional[ List[ str ] ] = None, store: bool = False, include: Optional[ List[ str ] ] = None, tools: Optional[ List[ Any ] ] = None, allowed_domains: Optional[ List[ str ] ] = None, vector_store_ids: Optional[ List[ str ] ] = None, max_tools: int = 0, tool_choice: str='', is_parallel: bool = False, previous_id: str = '', reasoning: str = '', format: Any = None, response_schema: Any = None ) -> Any:
+		"""Build provider chat.
 		
 		Purpose:
 			Builds the xAI chat object from arguments assigned to object members and
@@ -726,7 +739,8 @@ class Chat( Grok ):
 			Logger( ).write( exception )
 			raise exception
 	
-	def append_context( self, context: Optional[ List[ Dict[ str, Any ] ] ] = None ) -> None:		"""Append conversation context.
+	def append_context( self, context: Optional[ List[ Dict[ str, Any ] ] ] = None ) -> None:
+		"""Append conversation context.
 		
 		Purpose:
 			Appends valid system, user, and assistant history messages to the current xAI chat.
@@ -769,7 +783,8 @@ class Chat( Grok ):
 			Logger( ).write( exception )
 			raise exception
 	
-	def get_output_text( self ) -> str:		"""Get output text.
+	def get_output_text( self ) -> str:
+		"""Get output text.
 		
 		Purpose:
 			Extracts generated text from the latest xAI response.
@@ -801,7 +816,8 @@ class Chat( Grok ):
 			Logger( ).write( exception )
 			raise exception
 	
-	def generate_text( self, prompt: str, model: str, temperature: Optional[ float ] = None, format: Any = None, top_p: Optional[ float ] = None, frequency: float = 0.0, presence: float = 0.0, max_tokens: int = 0, stops: Optional[ List[ str ] ] = None, store: bool = False, stream: bool = False, instruct: str = '', reasoning: str = '', include: Optional[ List[ str ] ] = None, tools: Optional[ List[ Any ] ] = None, allowed_domains: Optional[ List[ str ] ] = None, previous_id: str = '', tool_choice: str = '', is_parallel: bool = False, context: Optional[ List[ Dict[ str, Any ] ] ] = None, vector_store_ids: Optional[ List[ str ] ] = None, max_tools: int = 0, response_schema: Any = None, stream_handler: Any = None ) -> str:		"""Generate text.
+	def generate_text( self, prompt: str, model: str, temperature: Optional[ float ] = None, format: Any = None, top_p: Optional[ float ] = None, frequency: float = 0.0, presence: float = 0.0, max_tokens: int = 0, stops: Optional[ List[ str ] ] = None, store: bool = False, stream: bool = False, instruct: str = '', reasoning: str = '', include: Optional[ List[ str ] ] = None, tools: Optional[ List[ Any ] ] = None, allowed_domains: Optional[ List[ str ] ] = None, previous_id: str = '', tool_choice: str = '', is_parallel: bool = False, context: Optional[ List[ Dict[ str, Any ] ] ] = None, vector_store_ids: Optional[ List[ str ] ] = None, max_tools: int = 0, response_schema: Any = None, stream_handler: Any = None ) -> str:
+		"""Generate text.
 		
 		Purpose:
 			Executes synchronous or streaming Grok text generation using a required prompt,
@@ -900,7 +916,8 @@ class Chat( Grok ):
 			Logger( ).write( exception )
 			raise exception
 	
-	def get_usage( self ) -> Any:		"""Get usage.
+	def get_usage( self ) -> Any:
+		"""Get usage.
 		
 		Purpose:
 			Returns usage metadata from the latest xAI response.
@@ -928,7 +945,8 @@ class Chat( Grok ):
 			Logger( ).write( exception )
 			raise exception
 	
-	def __dir__( self ) -> List[ str ]:		"""Return member names.
+	def __dir__( self ) -> List[ str ]:
+		"""Return member names.
 		
 		Purpose:
 			Returns public members exposed by the Grok Chat wrapper.
