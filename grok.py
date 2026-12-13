@@ -962,7 +962,16 @@ class Chat( Grok ):
 			Logger( ).write( exception )
 			raise exception
 	
-	def generate_text( self, prompt: str, model: str, temperature: Optional[ float ]=None, format: Any=None, top_p: Optional[ float ]=None, frequency: float=0.0, presence: float=0.0, max_tokens: Optional[ int ]=0, stops: Optional[ List[ str ] ]=None, store: bool = False, stream: bool = False, instruct: Optional[ str ]='', reasoning: Optional[ str ]='', include: Optional[ List[ str ] ]=None, tools: Optional[ List[ Any ] ]=None, allowed_domains: Optional[ List[ str ] ]=None, previous_id: Optional[ str ]='', tool_choice: Optional[ str ]='', is_parallel: bool = False, context: Optional[ List[ Dict[ str, Any ] ] ]=None, vector_store_ids: Optional[ List[ str ] ]=None, max_tools: int=0, response_schema: Any=None, stream_handler: Any=None, background: bool=False ) -> str:
+	def generate_text( self, prompt: str, model: str, temperature: Optional[ float ]=None,
+		format: Any=None, top_p: Optional[ float ]=None, frequency: float=0.0,
+		presence: float=0.0, max_tokens: Optional[ int ]=0, stops: Optional[ List[ str ] ]=None,
+		store: bool = False, stream: bool = False, instruct: Optional[ str ]='',
+		reasoning: Optional[ str ]='', include: Optional[ List[ str ] ]=None,
+		tools: Optional[ List[ Any ] ]=None, allowed_domains: Optional[ List[ str ] ]=None,
+		previous_id: Optional[ str ]='', tool_choice: Optional[ str ]='', is_parallel: bool=False,
+		context: Optional[ List[ Dict[ str, Any ] ] ]=None,
+		vector_store_ids: Optional[ List[ str ] ]=None, max_tools: int=0,
+		response_schema: Any=None, stream_handler: Any=None, background: bool=False ) -> str:
 		"""Generate text.
 		
 		Purpose:
@@ -1010,7 +1019,8 @@ class Chat( Grok ):
 				throw_if( 'stream_handler', stream_handler )
 			throw_if( 'background', background )
 			throw_if( 'prompt', prompt )
-			throw_if( 'sampling', ( temperature, top_p, max_tokens, frequency, presence, store, previous_id, include ) )
+			throw_if( 'sampling', ( temperature, top_p, max_tokens, frequency, presence, store,
+				previous_id, include ) )
 			if tool_choice not in ( None, '' ):
 				throw_if( 'tool_choice', ( tool_choice, self.choice_options ) )
 			if reasoning not in ( None, '' ):
@@ -4949,9 +4959,6 @@ class Collections( Grok ):
 			self.response = self.chat.sample( )
 			return self.get_text_output( self.response )
 		except Exception as e:
-			if isinstance( e, Error ):
-				raise
-
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Collections'
