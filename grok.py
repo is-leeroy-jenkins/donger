@@ -43,6 +43,10 @@
 '''
 import base64
 import json
+import io
+import zipfile
+import xml.etree.ElementTree as ET
+import pymupdf
 import requests
 from pathlib import Path
 from typing import Any, List, Optional, Dict, Union
@@ -151,6 +155,46 @@ def throw_if( name: str, value: object ) -> None:
 		if not isinstance( content, str ) or not content.strip( ):
 			raise ValueError( 'Conversation messages must contain nonempty text.' )
 
+	if name == 'grounded_filter':
+		raise ValueError( 'The native collections search tool does not support metadata filters.' )
+
+	if name == 'expires_after' and ( type( value ) is not int or ( value != 0 and not 3600 <= value <= 2592000 ) ):
+		raise ValueError( 'File expiration must be zero or between 3600 and 2592000 seconds.' )
+
+	if name == 'method' and value not in ( 'GET', 'POST', 'PUT', 'PATCH', 'DELETE' ):
+		raise ValueError( 'Unsupported management HTTP method.' )
+
+	if name == 'stt_options':
+		model, formatting, language, terms, multichannel = value
+		if model != 'grok-voice-transcribe-2.0':
+			raise ValueError( 'Unsupported transcription model.' )
+		if type( formatting ) is not bool or type( multichannel ) is not bool:
+			raise TypeError( 'Transcription flags must be Boolean.' )
+		if formatting and not language:
+			raise ValueError( 'Text formatting requires a language.' )
+		items = [ terms ] if isinstance( terms, str ) and terms else terms
+		if items and ( not isinstance( items, list ) or len( items ) > 100 or any( not isinstance( item, str ) or not item.strip( ) or len( item ) > 50 for item in items ) ):
+			raise ValueError( 'Provide at most 100 nonempty keyterms of at most 50 characters.' )
+
+	if name == 'image_options':
+		model, number, aspect, resolution, quality, output = value
+		if model not in cfg.GROK_GENERATION:
+			raise ValueError( 'Unsupported image model.' )
+		if type( number ) is not int or not 1 <= number <= 10:
+			raise ValueError( 'Image count must be between 1 and 10.' )
+		if aspect not in ( 'auto', '1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3', '2:1', '1:2', '19.5:9', '9:19.5', '20:9', '9:20' ):
+			raise ValueError( 'Unsupported aspect ratio.' )
+		if resolution not in ( 'auto', '1k', '2k' ) or quality not in ( 'auto', 'low', 'medium' ):
+			raise ValueError( 'Unsupported image resolution or quality.' )
+		if quality != 'auto' and model != 'grok-imagine-image-2.0':
+			raise ValueError( 'Quality selection requires Grok Imagine Image 2.0.' )
+		if output not in ( 'url', 'b64_json' ):
+			raise ValueError( 'Unsupported image output format.' )
+
+	if name == 'image_source':
+		path, url = value
+		if bool( path ) == bool( url ):
+			raise ValueError( 'Supply exactly one local image path or image URL.' )
 
 class Grok( ):
 	"""Grok class.
@@ -536,7 +580,7 @@ class Chat( Grok ):
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Chat'
-			exception.method = 'build_tools( self, **kwargs )'
+			exception.method = 'build_tools( self, **args )'
 			Logger( ).write( exception )
 			raise exception
 	
@@ -583,7 +627,7 @@ class Chat( Grok ):
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Chat'
-			exception.method = 'build_response_format( self, **kwargs )'
+			exception.method = 'build_response_format( self, **args )'
 			Logger( ).write( exception )
 			raise exception
 	
@@ -689,7 +733,7 @@ class Chat( Grok ):
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Chat'
-			exception.method = 'build_chat( self, **kwargs )'
+			exception.method = 'build_chat( self, **args )'
 			Logger( ).write( exception )
 			raise exception
 	
@@ -733,7 +777,7 @@ class Chat( Grok ):
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Chat'
-			exception.method = 'append_context( self, **kwargs ) -> None'
+			exception.method = 'append_context( self, **args ) -> None'
 			Logger( ).write( exception )
 			raise exception
 	
@@ -885,7 +929,7 @@ class Chat( Grok ):
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Chat'
-			exception.method = 'generate_text( self, **kwargs )'
+			exception.method = 'generate_text( self, **args )'
 			Logger( ).write( exception )
 			raise exception
 	
@@ -973,8 +1017,11 @@ class Images( Grok ):
 	response: Any
 	output: Any
 	output_text: str
+	resolution: str
+	quality: str
+	request: Dict[ str, Any ]
 	
-	def __init__( self, model: str='grok-imagine-image' ) -> None:
+	def __init__( self, model: str = 'grok-imagine-image' ) -> None:
 		"""Initialize instance.
 		
 		Purpose:
@@ -1007,6 +1054,10 @@ class Images( Grok ):
 		self.mime_type = ''
 		self.image_data = b''
 		self.response_content = ''
+		self.response_format = 'url'
+		self.resolution = 'auto'
+		self.quality = 'auto'
+		self.request = { }
 	
 	@property
 	def model_options( self ) -> List[ str ]:
@@ -1056,7 +1107,7 @@ class Images( Grok ):
 		Returns:
 			List[str]: Available image-size selections.
 		"""
-		return [ 'auto', ]
+		return [ 'auto', '1k', '2k', ]
 	
 	@property
 	def quality_options( self ) -> List[ str ]:
@@ -1068,7 +1119,7 @@ class Images( Grok ):
 		Returns:
 			List[str]: Available image-quality selections.
 		"""
-		return [ 'auto', 'quality', ]
+		return [ 'auto', 'low', 'medium', ]
 	
 	@property
 	def style_options( self ) -> List[ str ]:
@@ -1277,13 +1328,17 @@ class Images( Grok ):
 		"""
 		try:
 			throw_if( 'response', response )
-			try:
-				self.output = response.url
-			except ValueError:
+			if self.response_format == 'b64_json':
 				self.output = response.image
-			
+				throw_if( 'image_data', self.output )
+			else:
+				self.output = response.url
+				throw_if( 'image_url', self.output )
 			return self.output
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Images'
@@ -1291,7 +1346,7 @@ class Images( Grok ):
 			Logger( ).write( exception )
 			raise exception
 	
-	def generate( self, prompt: str, model: str, number: int=1, aspect_ratio: str='auto' ) -> Any:
+	def generate( self, prompt: str, model: str, number: int = 1, aspect_ratio: str = 'auto' , resolution: str = 'auto', quality: str = 'auto', response_format: str = 'url' ) -> Any:
 		"""Generate images.
 		
 		Purpose:
@@ -1302,6 +1357,9 @@ class Images( Grok ):
 			prompt (str): Required image-generation prompt.
 			model (str): Required Grok image model.
 			number (int): Number of images requested.
+			resolution (str): Optional provider image resolution; auto omits the setting.
+			quality (str): Optional provider quality; auto omits the setting.
+			response_format (str): URL or base64 image output.
 			aspect_ratio (str): Output-image aspect ratio.
 		
 		Returns:
@@ -1315,44 +1373,42 @@ class Images( Grok ):
 			throw_if( 'model', model )
 			self.prompt = prompt
 			self.model = model
+			throw_if( 'image_options', ( model, number, aspect_ratio, resolution, quality, response_format ) )
 			self.number = number
 			self.aspect_ratio = aspect_ratio
-			self.client = Client( api_key=self.api_key, timeout=self.timeout, )
+			self.resolution = resolution
+			self.quality = quality
+			self.response_format = response_format
+			self.response = None
+			self.output = None
+			self.outputs = [ ]
+			self.request = { 'prompt': self.prompt, 'model': self.model }
+			if self.aspect_ratio != 'auto':
+				self.request[ 'aspect_ratio' ] = self.aspect_ratio
+			if self.resolution != 'auto':
+				self.request[ 'resolution' ] = self.resolution
+			if self.quality != 'auto':
+				self.request[ 'quality' ] = self.quality
+			if self.response_format == 'b64_json':
+				self.request[ 'image_format' ] = 'base64'
+			self.client = Client( api_key=self.api_key, timeout=self.timeout )
 			if self.number > 1:
-				if self.aspect_ratio:
-					if self.aspect_ratio != 'auto':
-						self.response = self.client.image.sample_batch( prompt=self.prompt,
-							model=self.model, n=self.number, aspect_ratio=self.aspect_ratio, )
-					else:
-						self.response = self.client.image.sample_batch( prompt=self.prompt,
-							model=self.model, n=self.number, )
-				else:
-					self.response = self.client.image.sample_batch( prompt=self.prompt,
-						model=self.model, n=self.number, )
-				
-				self.outputs = [ ]
-				for item in self.response:
-					self.outputs.append( self.extract_image_output( item ) )
-				
+				self.request[ 'n' ] = self.number
+				self.response = self.client.image.sample_batch( **self.request )
+				self.outputs = [ self.extract_image_output( item ) for item in self.response ]
 				self.output = self.outputs
 				return self.output
-			
-			if self.aspect_ratio:
-				if self.aspect_ratio != 'auto':
-					self.response = self.client.image.sample( prompt=self.prompt, model=self.model,
-						aspect_ratio=self.aspect_ratio, )
-				else:
-					self.response = self.client.image.sample( prompt=self.prompt,
-						model=self.model, )
-			else:
-				self.response = self.client.image.sample( prompt=self.prompt, model=self.model, )
-			
+
+			self.response = self.client.image.sample( **self.request )
 			return self.extract_image_output( self.response )
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Images'
-			exception.method = 'generate( self, **kwargs )'
+			exception.method = 'generate( self, **args )'
 			Logger( ).write( exception )
 			raise exception
 	
@@ -1396,11 +1452,11 @@ class Images( Grok ):
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Images'
-			exception.method = 'analyze( self, **kwargs )'
+			exception.method = 'analyze( self, **args )'
 			Logger( ).write( exception )
 			raise exception
 	
-	def edit( self, prompt: str, model: str, path: str='', image_url: str='', aspect_ratio: str='auto', number: int=1 ) -> Any:
+	def edit( self, prompt: str, model: str, path: str = '', image_url: str = '', aspect_ratio: str = 'auto', number: int = 1 , resolution: str = 'auto', quality: str = 'auto', response_format: str = 'url' ) -> Any:
 		"""Edit an image.
 		
 		Purpose:
@@ -1412,6 +1468,9 @@ class Images( Grok ):
 			model (str): Required Grok image model.
 			path (str): Optional local source-image path.
 			image_url (str): Optional public source-image URL.
+			resolution (str): Optional provider image resolution; auto omits the setting.
+			quality (str): Optional provider quality; auto omits the setting.
+			response_format (str): URL or base64 image output.
 			aspect_ratio (str): Optional output-image aspect ratio.
 			number (int): Number of edited images requested.
 		
@@ -1429,51 +1488,48 @@ class Images( Grok ):
 			self.image_path = path
 			self.file_path = path
 			self.image_url = image_url
+			throw_if( 'image_source', ( path, image_url ) )
 			self.aspect_ratio = aspect_ratio
+			throw_if( 'image_options', ( model, number, aspect_ratio, resolution, quality, response_format ) )
 			self.number = number
 			if not self.image_url:
-				throw_if( 'path', self.image_path )
 				self.image_url = self.build_image_url( self.image_path )
 			
 			throw_if( 'image_url', self.image_url )
-			self.client = Client( api_key=self.api_key, timeout=self.timeout, )
+			self.resolution = resolution
+			self.quality = quality
+			self.response_format = response_format
+			self.response = None
+			self.output = None
+			self.outputs = [ ]
+			self.request = { 'prompt': self.prompt, 'model': self.model }
+			if self.aspect_ratio != 'auto':
+				self.request[ 'aspect_ratio' ] = self.aspect_ratio
+			if self.resolution != 'auto':
+				self.request[ 'resolution' ] = self.resolution
+			if self.quality != 'auto':
+				self.request[ 'quality' ] = self.quality
+			if self.response_format == 'b64_json':
+				self.request[ 'image_format' ] = 'base64'
+			self.request[ 'image_url' ] = self.image_url
+			self.client = Client( api_key=self.api_key, timeout=self.timeout )
 			if self.number > 1:
-				if self.aspect_ratio:
-					if self.aspect_ratio != 'auto':
-						self.response = self.client.image.sample_batch( prompt=self.prompt,
-							model=self.model, n=self.number, image_url=self.image_url,
-							aspect_ratio=self.aspect_ratio, )
-					else:
-						self.response = self.client.image.sample_batch( prompt=self.prompt,
-							model=self.model, n=self.number, image_url=self.image_url, )
-				else:
-					self.response = self.client.image.sample_batch( prompt=self.prompt,
-						model=self.model, n=self.number, image_url=self.image_url, )
-				
-				self.outputs = [ ]
-				for item in self.response:
-					self.outputs.append( self.extract_image_output( item ) )
-				
+				self.request[ 'n' ] = self.number
+				self.response = self.client.image.sample_batch( **self.request )
+				self.outputs = [ self.extract_image_output( item ) for item in self.response ]
 				self.output = self.outputs
 				return self.output
-			
-			if self.aspect_ratio:
-				if self.aspect_ratio != 'auto':
-					self.response = self.client.image.sample( prompt=self.prompt, model=self.model,
-						image_url=self.image_url, aspect_ratio=self.aspect_ratio, )
-				else:
-					self.response = self.client.image.sample( prompt=self.prompt, model=self.model,
-						image_url=self.image_url, )
-			else:
-				self.response = self.client.image.sample( prompt=self.prompt, model=self.model,
-					image_url=self.image_url, )
-			
+
+			self.response = self.client.image.sample( **self.request )
 			return self.extract_image_output( self.response )
 		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Images'
-			exception.method = 'edit( self, **kwargs )'
+			exception.method = 'edit( self, **args )'
 			Logger( ).write( exception )
 			raise exception
 	
@@ -1546,8 +1602,8 @@ class Files( Grok ):
 	model: str
 	prompt: str
 	instructions: str
-	temperature: float
-	top_percent: float
+	temperature: Optional[ float ]
+	top_percent: Optional[ float ]
 	frequency_penalty: float
 	presence_penalty: float
 	max_output_tokens: int
@@ -1563,7 +1619,7 @@ class Files( Grok ):
 	next_token: str
 	documents: Dict[ str, str ]
 	
-	def __init__( self, model: str='grok-4.3' ) -> None:
+	def __init__( self, model: str = 'grok-4.3' ) -> None:
 		"""Initialize instance.
 		
 		Purpose:
@@ -1589,8 +1645,8 @@ class Files( Grok ):
 		self.model = model
 		self.prompt = ''
 		self.instructions = ''
-		self.temperature = 0.0
-		self.top_percent = 0.0
+		self.temperature = None
+		self.top_percent = None
 		self.frequency_penalty = 0.0
 		self.presence_penalty = 0.0
 		self.max_output_tokens = 0
@@ -1717,21 +1773,19 @@ class Files( Grok ):
 		"""
 		try:
 			throw_if( 'file_data', file_data )
-			self.metadata = file_data
-			self.file_id = str( self.metadata.get( 'id', '', ) or '' )
-			self.file_name = str(
-				self.metadata.get( 'filename', self.metadata.get( 'name', '', ), ) or '' )
+			file_id = file_data.get( 'id', '' )
+			file_name = file_data.get( 'filename', file_data.get( 'name', '' ) )
 			
-			return { 'id': self.file_id, 'name': self.file_name, 'filename': self.file_name,
-				'object': self.metadata.get( 'object', 'file', ),
-				'purpose': self.metadata.get( 'purpose', '', ),
-				'bytes': self.metadata.get( 'bytes', self.metadata.get( 'size_bytes', 0, ), ),
-				'created_at': self.metadata.get( 'created_at', None, ),
-				'expires_at': self.metadata.get( 'expires_at', None, ),
-				'content_type': self.metadata.get( 'content_type', '', ),
-				'public_url': self.metadata.get( 'public_url', '', ),
-				'public_url_expires_at': self.metadata.get( 'public_url_expires_at', None, ),
-				'metadata': self.metadata, }
+			return { 'id': file_id, 'name': file_name, 'filename': file_name,
+				'object': file_data.get( 'object', 'file', ),
+				'purpose': file_data.get( 'purpose', '', ),
+				'bytes': file_data.get( 'bytes', file_data.get( 'size_bytes', 0, ), ),
+				'created_at': file_data.get( 'created_at', None, ),
+				'expires_at': file_data.get( 'expires_at', None, ),
+				'content_type': file_data.get( 'content_type', '', ),
+				'public_url': file_data.get( 'public_url', '', ),
+				'public_url_expires_at': file_data.get( 'public_url_expires_at', None, ),
+				'metadata': file_data, }
 		except Exception as e:
 			if isinstance( e, Error ):
 				raise
@@ -1739,11 +1793,11 @@ class Files( Grok ):
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Files'
-			exception.method = 'normalize_metadata( self, **kwargs ) -> Dict[ str, Any ]'
+			exception.method = 'normalize_metadata( self, **args ) -> Dict[ str, Any ]'
 			Logger( ).write( exception )
 			raise exception
 	
-	def upload( self, file_path: str, file_name: str='', purpose: str='assistants', expires_after: int=0 ) -> Dict[ str, Any ]:
+	def upload( self, file_path: str, file_name: str = '', purpose: str = 'assistants', expires_after: int = 0 ) -> Dict[ str, Any ]:
 		"""Upload a file.
 		
 		Purpose:
@@ -1767,6 +1821,7 @@ class Files( Grok ):
 			self.file_path = file_path
 			self.file_name = file_name or Path( self.file_path ).name
 			self.purpose = purpose
+			throw_if( 'expires_after', expires_after )
 			self.expires_after = expires_after
 			self.headers = self.get_headers( )
 			self.params = { 'purpose': self.purpose, }
@@ -1781,6 +1836,7 @@ class Files( Grok ):
 			
 			self.response.raise_for_status( )
 			self.metadata = self.response.json( )
+			self.file_id = self.metadata[ 'id' ]
 			return self.normalize_metadata( self.metadata )
 		except Exception as e:
 			if isinstance( e, Error ):
@@ -1789,7 +1845,7 @@ class Files( Grok ):
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Files'
-			exception.method = 'upload( self, **kwargs )'
+			exception.method = 'upload( self, **args )'
 			Logger( ).write( exception )
 			raise exception
 	
@@ -1833,7 +1889,7 @@ class Files( Grok ):
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Files'
-			exception.method = 'list( self, **kwargs )'
+			exception.method = 'list( self, **args )'
 			Logger( ).write( exception )
 			raise exception
 	
@@ -1862,7 +1918,7 @@ class Files( Grok ):
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Files'
-			exception.method = 'list_files( self, **kwargs )'
+			exception.method = 'list_files( self, **args )'
 			Logger( ).write( exception )
 			raise exception
 	
@@ -2020,7 +2076,7 @@ class Files( Grok ):
 				self.metadata = { 'id': self.file_id, 'deleted': True, 'object': 'file.deleted', }
 			
 			return { 'id': self.metadata.get( 'id', self.file_id, ),
-				'deleted': self.metadata.get( 'deleted', True, ),
+				'deleted': self.metadata.get( 'deleted', False, ),
 				'object': self.metadata.get( 'object', 'file.deleted', ),
 				'metadata': self.metadata, }
 		except Exception as e:
@@ -2177,7 +2233,7 @@ class Files( Grok ):
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Files'
-			exception.method = 'summarize( self, **kwargs )'
+			exception.method = 'summarize( self, **args )'
 			Logger( ).write( exception )
 			raise exception
 	
@@ -2243,11 +2299,11 @@ class Files( Grok ):
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Files'
-			exception.method = 'search( self, **kwargs )'
+			exception.method = 'search( self, **args )'
 			Logger( ).write( exception )
 			raise exception
 	
-	def survey( self, file_id: str, max_chars: int=4000 ) -> Dict[ str, Any ]:
+	def survey( self, file_id: str, max_chars: int = 4000 ) -> Dict[ str, Any ]:
 		"""Survey a file.
 		
 		Purpose:
@@ -2270,10 +2326,18 @@ class Files( Grok ):
 			self.max_chars = max_chars
 			self.metadata = self.retrieve( self.file_id )
 			self.file_content = self.extract( self.file_id )
-			if isinstance( self.file_content, bytes ):
-				self.content_text = self.file_content.decode( 'utf-8', errors='replace', )
+			suffix = Path( self.metadata.get( 'filename', '' ) ).suffix.lower( )
+			if suffix == '.pdf':
+				with pymupdf.open( stream=self.file_content, filetype='pdf' ) as document:
+					self.content_text = '\n'.join( page.get_text( ) for page in document )
+			elif suffix == '.docx':
+				with zipfile.ZipFile( io.BytesIO( self.file_content ) ) as archive:
+					root = ET.fromstring( archive.read( 'word/document.xml' ) )
+					self.content_text = '\n'.join( node.text or '' for node in root.iter( '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}t' ) )
+			elif suffix in ( '.txt', '.md', '.csv', '.json', '.xml', '.html', '.tsv', '.py', '.log' ):
+				self.content_text = self.file_content.decode( 'utf-8-sig', errors='replace' )
 			else:
-				self.content_text = str( self.file_content )
+				self.content_text = 'Text preview unavailable for this file type.'
 			
 			if self.max_chars > 0:
 				self.preview = self.content_text[ :self.max_chars ]
@@ -2288,7 +2352,7 @@ class Files( Grok ):
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Files'
-			exception.method = 'survey( self, **kwargs )'
+			exception.method = 'survey( self, **args )'
 			Logger( ).write( exception )
 			raise exception
 	
@@ -2460,7 +2524,7 @@ class TTS( Grok ):
 		"""
 		return [ 32000, 64000, 96000, 128000, 192000, ]
 	
-	def build_output_format( self, output_format: str | Dict[ str, Any ] = 'mp3', sample_rate: int=24000, bit_rate: int=128000 ) -> Dict[ str, Any ]:
+	def build_output_format( self, output_format: str | Dict[ str, Any ] = 'mp3', sample_rate: Optional[ int ] = None, bit_rate: Optional[ int ] = None ) -> Dict[ str, Any ]:
 		"""Build output-format configuration.
 		
 		Purpose:
@@ -2487,12 +2551,21 @@ class TTS( Grok ):
 			if isinstance( self.output_format, dict ):
 				self.output_format_payload = self.output_format.copy( )
 				self.codec = self.output_format_payload.get( 'codec', 'mp3' )
+				if self.sample_rate is not None and 'sample_rate' in self.output_format_payload and self.sample_rate != self.output_format_payload[ 'sample_rate' ]:
+					throw_if( 'Conflicting sample rates', None )
+				if self.bit_rate is not None and 'bit_rate' in self.output_format_payload and self.bit_rate != self.output_format_payload[ 'bit_rate' ]:
+					throw_if( 'Conflicting bitrates', None )
 				self.sample_rate = self.output_format_payload.get( 'sample_rate', self.sample_rate )
 				self.bit_rate = self.output_format_payload.get( 'bit_rate', self.bit_rate )
 			else:
 				self.codec = self.output_format
 				self.output_format_payload = { 'codec': self.codec, }
 			
+			if self.sample_rate is None:
+				self.sample_rate = 24000
+			if self.bit_rate is None:
+				self.bit_rate = 128000
+
 			if self.codec not in self.format_options:
 				throw_if( 'Unsupported codec', None )
 
@@ -2518,7 +2591,7 @@ class TTS( Grok ):
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'TTS'
-			exception.method = 'build_output_format( self, **kwargs )'
+			exception.method = 'build_output_format( self, **args )'
 			Logger( ).write( exception )
 			raise exception
 	
@@ -2550,9 +2623,8 @@ class TTS( Grok ):
 					self.audio = base64.b64decode( self.encoded_audio, validate=True )
 				
 				self.audio_timestamps = self.result.get( 'audio_timestamps', None, )
-				self.duration = float( self.result.get( 'duration', 0.0, ) or 0.0 )
-				self.content_type = str(
-					self.result.get( 'content_type', self.content_type, ) or self.content_type )
+				self.duration = self.result.get( 'duration', 0.0 ) or 0.0
+				self.content_type = self.result.get( 'content_type', self.content_type ) or self.content_type
 			else:
 				self.audio = self.response.content
 			
@@ -2569,7 +2641,7 @@ class TTS( Grok ):
 			Logger( ).write( exception )
 			raise exception
 	
-	def create_speech( self, text: str, language: str='en', voice_id: str='eve', output_format: str | Dict[ str, Any ] = 'mp3', speed: float=1.0, optimize_streaming_latency: int=0, text_normalization: bool = False, sample_rate: int=24000, bit_rate: int=128000, filepath: str='', audio_path: str='', with_timestamps: bool = False ) -> bytes:
+	def create_speech( self, text: str, language: str = 'en', voice_id: str = 'eve', output_format: str | Dict[ str, Any ] = 'mp3', speed: float = 1.0, optimize_streaming_latency: int = 0, text_normalization: bool = False, sample_rate: Optional[ int ] = None, bit_rate: Optional[ int ] = None, filepath: str = '', audio_path: str = '', with_timestamps: bool = False ) -> bytes:
 		"""Create speech.
 		
 		Purpose:
@@ -2601,6 +2673,12 @@ class TTS( Grok ):
 		"""
 		try:
 			throw_if( 'speech_text', text )
+			self.response = None
+			self.audio = b''
+			self.result = { }
+			self.audio_timestamps = None
+			self.duration = 0.0
+			self.content_type = ''
 			self.text = text
 			self.language = language
 			self.voice_id = voice_id
@@ -2646,7 +2724,7 @@ class TTS( Grok ):
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'TTS'
-			exception.method = 'create_speech( self, **kwargs )'
+			exception.method = 'create_speech( self, **args )'
 			Logger( ).write( exception )
 			raise exception
 	
@@ -2718,7 +2796,7 @@ class Translation( Grok ):
 	duration: float
 	words: List[ Dict[ str, Any ] ]
 	
-	def __init__( self, model: str='grok-4.3' ) -> None:
+	def __init__( self, model: str = 'grok-4.3' ) -> None:
 		"""Initialize instance.
 		
 		Purpose:
@@ -2744,6 +2822,8 @@ class Translation( Grok ):
 		self.prompt = ''
 		self.instructions = ''
 		self.response = None
+		self.transcriber = None
+		self.transcription_response = None
 		self.transcript = ''
 		self.translation = ''
 		self.result = { }
@@ -2841,7 +2921,7 @@ class Translation( Grok ):
 			Logger( ).write( exception )
 			raise exception
 	
-	def transcribe( self, path: str, source_language: str='', text_format: bool = False, mime_type: str='', keyterm: str='' ) -> str:
+	def transcribe( self, path: str, source_language: str = '', text_format: bool = False, mime_type: str = '', keyterm: str = '' ) -> str:
 		"""Transcribe source audio.
 		
 		Purpose:
@@ -2862,39 +2942,20 @@ class Translation( Grok ):
 			Error: Re-raised after the exception is logged.
 		"""
 		try:
-			throw_if( 'path', path )
-			self.audio_path = path
-			self.source_language = source_language
-			self.text_format = text_format
-			self.mime_type = mime_type
-			self.keyterm = keyterm
-			self.file_name = Path( self.audio_path ).name
-			if not self.mime_type:
-				self.mime_type = self.get_mime_type( self.audio_path )
-			
-			if self.text_format:
-				throw_if( 'source_language', self.source_language )
-
-			self.params = [ ('format', str( self.text_format ).lower( ),), ]
-			if self.source_language:
-				self.params.append( ('language', self.source_language,) )
-			
-			if self.keyterm:
-				self.params.append( ('keyterm', self.keyterm,) )
-			
-			with open( self.audio_path, 'rb' ) as source:
-				self.response = requests.post( url=(f'{self.base_url.rstrip( "/" )}'
-				                                    f'/stt'),
-					headers={ 'Authorization': (f'Bearer {self.api_key}'), }, data=self.params,
-					files={ 'file': (self.file_name, source, self.mime_type,), },
-					timeout=self.timeout, )
-			
-			self.response.raise_for_status( )
-			self.result = self.response.json( )
-			self.transcript = self.result.get( 'text', '' ) or ''
-			self.duration = float( self.result.get( 'duration', 0.0, ) or 0.0 )
-			self.words = self.result.get( 'words', [ ], ) or [ ]
-			throw_if( 'transcript', self.transcript )
+			self.transcriber = Transcription( )
+			self.transcript = self.transcriber.transcribe( path, source_language, text_format, mime_type, keyterm )
+			self.audio_path = self.transcriber.audio_path
+			self.source_language = self.transcriber.language
+			self.text_format = self.transcriber.text_format
+			self.mime_type = self.transcriber.mime_type
+			self.keyterm = self.transcriber.keyterm
+			self.file_name = self.transcriber.file_name
+			self.transcription_response = self.transcriber.response
+			self.response = self.transcription_response
+			self.result = self.transcriber.result
+			self.duration = self.transcriber.duration
+			self.words = self.transcriber.words
+			self.params = self.transcriber.params
 			return self.transcript
 		except Exception as e:
 			if isinstance( e, Error ):
@@ -2903,7 +2964,7 @@ class Translation( Grok ):
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Translation'
-			exception.method = 'transcribe( self, **kwargs )'
+			exception.method = 'transcribe( self, **args )'
 			Logger( ).write( exception )
 			raise exception
 	
@@ -2940,7 +3001,7 @@ class Translation( Grok ):
 			Logger( ).write( exception )
 			raise exception
 	
-	def translate( self, path: str, target_language: str, model: str, source_language: str='', text_format: bool = False, mime_type: str='', keyterm: str='', instruct: str='' ) -> str:
+	def translate( self, path: str, target_language: str, model: str, source_language: str = '', text_format: bool = False, mime_type: str = '', keyterm: str = '', instruct: str = '' ) -> str:
 		"""Translate spoken audio.
 		
 		Purpose:
@@ -2967,16 +3028,12 @@ class Translation( Grok ):
 			throw_if( 'path', path )
 			throw_if( 'target_language', target_language, )
 			throw_if( 'model', model )
-			self.audio_path = path
 			self.target_language = target_language
 			self.model = model
-			self.source_language = source_language
-			self.text_format = text_format
-			self.mime_type = mime_type
-			self.keyterm = keyterm
 			self.instructions = instruct
-			self.transcript = self.transcribe( self.audio_path, self.source_language,
-				self.text_format, self.mime_type, self.keyterm, )
+			self.translation = ''
+			self.response = None
+			self.transcript = self.transcribe( path, source_language, text_format, mime_type, keyterm )
 			self.prompt = (f'Translate the following transcript into '
 			               f'{self.target_language}. Preserve the meaning, '
 			               f'tone, names, numbers, technical terms, and '
@@ -3000,7 +3057,7 @@ class Translation( Grok ):
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Translation'
-			exception.method = 'translate( self, **kwargs )'
+			exception.method = 'translate( self, **args )'
 			Logger( ).write( exception )
 			raise exception
 	
@@ -3036,7 +3093,9 @@ class Transcription( Grok ):
 		mime_type (str): Source audio MIME type.
 		language (str): Optional source-language hint.
 		text_format (bool): Indicates whether inverse text normalization is enabled.
-		keyterm (str): Optional transcription-bias term.
+		model (str): Transcription model identifier.
+			multichannel (bool): Transcribe channels independently.
+			keyterm (Union[str, List[str]]): Optional transcription-bias term.
 		response (Any): Latest provider response.
 		transcript (str): Transcript extracted from the latest response.
 		result (Dict[str, Any]): Parsed Speech-to-Text response.
@@ -3052,7 +3111,8 @@ class Transcription( Grok ):
 	mime_type: str
 	language: str
 	text_format: bool
-	keyterm: str
+	keyterm: Union[ str, List[ str ] ]
+	multichannel: bool
 	response: Any
 	transcript: str
 	result: Dict[ str, Any ]
@@ -3081,6 +3141,8 @@ class Transcription( Grok ):
 		self.text_format = False
 		self.output_format = False
 		self.keyterm = ''
+		self.model = 'grok-voice-transcribe-2.0'
+		self.multichannel = False
 		self.response = None
 		self.transcript = ''
 		self.result = { }
@@ -3150,7 +3212,8 @@ class Transcription( Grok ):
 			self.mime_type = { '.mp3': 'audio/mpeg', '.mpeg': 'audio/mpeg', '.wav': 'audio/wav',
 				'.flac': 'audio/flac', '.ogg': 'audio/ogg', '.oga': 'audio/ogg',
 				'.webm': 'audio/webm', '.m4a': 'audio/mp4', '.mp4': 'audio/mp4',
-				'.aac': 'audio/aac', }.get( self.suffix, 'application/octet-stream', )
+				'.aac': 'audio/aac', }.get( self.suffix, '', )
+			throw_if( 'mime_type', self.mime_type )
 			return self.mime_type
 		except Exception as e:
 			if isinstance( e, Error ):
@@ -3163,7 +3226,7 @@ class Transcription( Grok ):
 			Logger( ).write( exception )
 			raise exception
 	
-	def transcribe( self, path: str, language: str='', format: bool = False, mime_type: str='', keyterm: str='' ) -> str:
+	def transcribe( self, path: str, language: str = '', format: bool = False, mime_type: str = '', keyterm: Union[ str, List[ str ] ] = '', model: str = 'grok-voice-transcribe-2.0', multichannel: bool=False ) -> str:
 		"""Transcribe audio.
 		
 		Purpose:
@@ -3199,21 +3262,22 @@ class Transcription( Grok ):
 			self.output_format = format
 			self.mime_type = mime_type
 			self.keyterm = keyterm
+			self.model = model
+			self.multichannel = multichannel
+			throw_if( 'stt_options', ( self.model, self.text_format, self.language, self.keyterm, self.multichannel ) )
 			self.file_name = Path( self.audio_path ).name
 			
 			if not self.mime_type:
 				self.mime_type = self.get_mime_type( self.audio_path )
 			
-			if self.text_format:
-				throw_if( 'language', self.language )
 
-			self.params = [ ('format', str( self.text_format ).lower( ),), ]
+			self.params = [ ( 'model', self.model ), ( 'format', str( self.text_format ).lower( ) ), ( 'multichannel', str( self.multichannel ).lower( ) ) ]
 
 			if self.language:
 				self.params.append( ('language', self.language,) )
 			
 			if self.keyterm:
-				self.params.append( ('keyterm', self.keyterm,) )
+				self.params.extend( ( 'keyterm', item ) for item in ( [ self.keyterm ] if isinstance( self.keyterm, str ) else self.keyterm ) )
 			
 			with open( self.audio_path, 'rb' ) as source:
 				self.response = requests.post( url=(f'{self.base_url.rstrip( "/" )}'
@@ -3229,7 +3293,7 @@ class Transcription( Grok ):
 				self.result = self.response.json( )
 				self.transcript = self.result.get( 'text', '' ) or ''
 				self.language = self.result.get( 'language', self.language ) or self.language
-				self.duration = float( self.result.get( 'duration', 0.0, ) or 0.0 )
+				self.duration = self.result.get( 'duration', 0.0 ) or 0.0
 				self.words = self.result.get( 'words', [ ], ) or [ ]
 				self.channels = self.result.get( 'channels', [ ], ) or [ ]
 			else:
@@ -3246,7 +3310,7 @@ class Transcription( Grok ):
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Transcription'
-			exception.method = 'transcribe( self, **kwargs )'
+			exception.method = 'transcribe( self, **args )'
 			Logger( ).write( exception )
 			raise exception
 	
@@ -3362,6 +3426,9 @@ class Collections( Grok ):
 	collection_id: str
 	collection_ids: List[ str ]
 	request: Dict[ str, Any ]
+	tool_settings: Dict[ str, Any ]
+	chat: Any
+	output_text: str
 	response: Any
 	result: Any
 	params: Dict[ str, Any ]
@@ -3377,7 +3444,7 @@ class Collections( Grok ):
 	collections: Dict[ str, str ]
 	documents: Dict[ str, str ]
 	
-	def __init__( self, model: str='grok-4.3' ) -> None:
+	def __init__( self, model: str = 'grok-4.3' ) -> None:
 		"""Initialize instance.
 		
 		Purpose:
@@ -3411,6 +3478,9 @@ class Collections( Grok ):
 		self.collection_id = ''
 		self.collection_ids = [ ]
 		self.request = { }
+		self.tool_settings = { }
+		self.chat = None
+		self.output_text = ''
 		self.response = None
 		self.result = None
 		self.params = { }
@@ -3637,23 +3707,20 @@ class Collections( Grok ):
 		"""
 		try:
 			throw_if( 'collection', collection )
-			self.collection = collection
-			self.collection_id = str(
-				self.collection.get( 'collection_id', self.collection.get( 'id', '', ), ) or '' )
-			self.name = str( self.collection.get( 'collection_name',
-				self.collection.get( 'name', '', ), ) or '' )
+			collection_id = collection.get( 'collection_id', collection.get( 'id', '' ) )
+			name = collection.get( 'collection_name', collection.get( 'name', '' ) )
 			
-			return { 'id': self.collection_id, 'collection_id': self.collection_id,
-				'name': self.name, 'collection_name': self.name,
-				'description': self.collection.get( 'collection_description',
-					self.collection.get( 'description', '', ), ),
-				'created_at': self.collection.get( 'created_at', None, ),
-				'documents_count': self.collection.get( 'documents_count', 0, ),
-				'collection_type': self.collection.get( 'collection_type', '', ),
-				'index_configuration': self.collection.get( 'index_configuration', { }, ),
-				'chunk_configuration': self.collection.get( 'chunk_configuration', { }, ),
-				'field_definitions': self.collection.get( 'field_definitions', [ ], ),
-				'metadata': self.collection, }
+			return { 'id': collection_id, 'collection_id': collection_id,
+				'name': name, 'collection_name': name,
+				'description': collection.get( 'collection_description',
+					collection.get( 'description', '', ), ),
+				'created_at': collection.get( 'created_at', None, ),
+				'documents_count': collection.get( 'documents_count', 0, ),
+				'collection_type': collection.get( 'collection_type', '', ),
+				'index_configuration': collection.get( 'index_configuration', { }, ),
+				'chunk_configuration': collection.get( 'chunk_configuration', { }, ),
+				'field_definitions': collection.get( 'field_definitions', [ ], ),
+				'metadata': collection, }
 		except Exception as e:
 			if isinstance( e, Error ):
 				raise
@@ -3685,13 +3752,16 @@ class Collections( Grok ):
 		try:
 			throw_if( 'payload', payload )
 			self.payload = payload
-			self.next_token = self.payload.get( 'pagination_token', '', ) or ''
+			self.next_token = self.payload.get( 'pagination_token' ) or ''
 			self.collection_data = self.payload.get( 'collections', [ ], ) or [ ]
 			self.results = [ self.normalize_collection( item ) for item in self.collection_data ]
 			
 			for item in self.results:
 				if item[ 'name' ] and item[ 'id' ]:
-					self.collections[ item[ 'name' ] ] = item[ 'id' ]
+					label = item[ 'name' ]
+					if label in self.collections and self.collections[ label ] != item[ 'id' ]:
+						label = f'{label} ({item["id"]})'
+					self.collections[ label ] = item[ 'id' ]
 			
 			return self.results
 		except Exception as e:
@@ -3725,16 +3795,8 @@ class Collections( Grok ):
 		try:
 			throw_if( 'response', response )
 			self.response = response
-			if isinstance( self.response, dict ):
-				if 'matches' in self.response:
-					return self.response[ 'matches' ]
-				
-				if 'content' in self.response:
-					return self.response[ 'content' ]
-				
-				return self.response
-			
-			return self.response.matches
+			self.output_text = self.response.content
+			return self.output_text
 		except Exception as e:
 			if isinstance( e, Error ):
 				raise
@@ -3787,7 +3849,7 @@ class Collections( Grok ):
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Collections'
-			exception.method = 'create( self, **kwargs )'
+			exception.method = 'create( self, **args )'
 			Logger( ).write( exception )
 			raise exception
 	
@@ -3840,7 +3902,7 @@ class Collections( Grok ):
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Collections'
-			exception.method = 'list( self, **kwargs )'
+			exception.method = 'list( self, **args )'
 			Logger( ).write( exception )
 			raise exception
 	
@@ -3880,7 +3942,7 @@ class Collections( Grok ):
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Collections'
-			exception.method = 'retrieve( self, **kwargs )'
+			exception.method = 'retrieve( self, **args )'
 			Logger( ).write( exception )
 			raise exception
 	
@@ -3931,7 +3993,7 @@ class Collections( Grok ):
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Collections'
-			exception.method = 'update( self, **kwargs )'
+			exception.method = 'update( self, **args )'
 			Logger( ).write( exception )
 			raise exception
 	
@@ -3976,7 +4038,7 @@ class Collections( Grok ):
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Collections'
-			exception.method = 'delete( self, **kwargs )'
+			exception.method = 'delete( self, **args )'
 			Logger( ).write( exception )
 			raise exception
 	
@@ -4021,11 +4083,11 @@ class Collections( Grok ):
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Collections'
-			exception.method = 'add_document( self, **kwargs )'
+			exception.method = 'add_document( self, **args )'
 			Logger( ).write( exception )
 			raise exception
 	
-	def list_documents( self, store_id: str, limit: int=100, order: str='desc', sort_by: str='name', pagination_token: str='', filter: str='', team_id: str='' ) -> List[ Dict[ str, Any ] ]:
+	def list_documents( self, store_id: str, limit: int = 100, order: str = 'desc', sort_by: str = 'name', pagination_token: str = '', filter: str = '', team_id: str = '' )  ->  List[ Dict[ str, Any ] ]:
 		"""List collection documents.
 		
 		Purpose:
@@ -4071,7 +4133,7 @@ class Collections( Grok ):
 			self.result = self.execute_management_request( 'GET',
 				(f'/collections/{self.collection_id}/'
 				 f'documents'), params=self.params, )
-			self.next_token = self.result.get( 'pagination_token', '', ) or ''
+			self.next_token = self.result.get( 'pagination_token' ) or ''
 			return self.result.get( 'documents', [ ], ) or [ ]
 		except Exception as e:
 			if isinstance( e, Error ):
@@ -4080,7 +4142,7 @@ class Collections( Grok ):
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Collections'
-			exception.method = 'list_documents( self, **kwargs )'
+			exception.method = 'list_documents( self, **args )'
 			Logger( ).write( exception )
 			raise exception
 	
@@ -4261,20 +4323,61 @@ class Collections( Grok ):
 			Logger( ).write( exception )
 			raise exception
 	
-	def search( self, prompt: str, store_id: str, model: str, filter: str='' ) -> Any:
+	def retrieve_matches( self, prompt: str, store_id: str, filter: str = '' ) -> Any:
+		"""Retrieve matching collection documents.
+
+		Purpose:
+			Executes direct collection retrieval independently of text generation.
+
+		Args:
+			prompt (str): Required semantic-search query.
+			store_id (str): Required collection identifier or configured label.
+			filter (str): Optional document metadata filter.
+
+		Returns:
+			Any: Native collection-search response.
+
+		Raises:
+			Error: Re-raised after the exception is logged.
+		"""
+		try:
+			throw_if( 'prompt', prompt )
+			self.prompt = prompt
+			self.store_id = store_id
+			self.collection_id = self.get_collection_id( self.store_id )
+			self.collection_ids = [ self.collection_id ]
+			self.filter = filter
+			self.client = Client( api_key=self.api_key, management_api_key=self.management_key, timeout=self.timeout )
+			self.request = { 'query': self.prompt, 'collection_ids': self.collection_ids }
+			if self.filter:
+				self.request[ 'filter' ] = self.filter
+			self.response = self.client.collections.search( **self.request )
+			return self.response
+		except Exception as e:
+			if isinstance( e, Error ):
+				raise
+
+			exception = Error( e )
+			exception.module = 'grok'
+			exception.cause = 'Collections'
+			exception.method = 'retrieve_matches( self, **args ) -> Any'
+			Logger( ).write( exception )
+			raise exception
+
+	def search( self, prompt: str, store_id: str, model: str, filter: str = '' ) -> str:
 		"""Search a collection.
 		
 		Purpose:
-			Performs semantic retrieval for a required query against a required xAI collection.
+			Generates a grounded answer from the selected xAI collection and model.
 		
 		Args:
 			prompt (str): Required semantic-search query.
 			store_id (str): Required collection identifier or configured label.
-			model (str): Required Grok model retained by the operation.
-			filter (str): Optional document metadata filter.
+			model (str): Required Grok model used for generation.
+			filter (str): Compatibility argument; nonempty filters are unsupported for grounded generation.
 		
 		Returns:
-			Any: Semantic-search matches returned by xAI.
+			str: Generated grounded response.
 		
 		Raises:
 			Error: Re-raised after the exception is logged.
@@ -4289,16 +4392,13 @@ class Collections( Grok ):
 			self.filter = filter
 			self.collection_id = self.get_collection_id( self.store_id )
 			self.collection_ids = [ self.collection_id, ]
-			self.client = Client( api_key=self.api_key, management_api_key=self.management_key,
-				timeout=self.timeout, )
-			
+			self.client = Client( api_key=self.api_key, management_api_key=self.management_key, timeout=self.timeout )
+			self.tool_settings = { 'collection_ids': self.collection_ids }
 			if self.filter:
-				self.response = self.client.collections.search( query=self.prompt,
-					collection_ids=self.collection_ids, filter=self.filter, )
-			else:
-				self.response = self.client.collections.search( query=self.prompt,
-					collection_ids=self.collection_ids, )
-			
+				throw_if( 'grounded_filter', self.filter )
+			self.chat = self.client.chat.create( model=self.model, tools=[ collections_search( **self.tool_settings ) ] )
+			self.chat.append( user( self.prompt ) )
+			self.response = self.chat.sample( )
 			return self.get_text_output( self.response )
 		except Exception as e:
 			if isinstance( e, Error ):
@@ -4307,25 +4407,25 @@ class Collections( Grok ):
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Collections'
-			exception.method = 'search( self, **kwargs )'
+			exception.method = 'search( self, **args )'
 			Logger( ).write( exception )
 			raise exception
 	
-	def survey( self, prompt: str, store_ids: List[ str ], model: str, filter: str='' ) -> Any:
+	def survey( self, prompt: str, store_ids: List[ str ], model: str, filter: str = '' ) -> str:
 		"""Search multiple collections.
 		
 		Purpose:
-			Performs semantic retrieval for a required query across multiple required xAI
+			Generates a grounded answer for a required query across multiple required xAI
 			collections.
 		
 		Args:
 			prompt (str): Required semantic-search query.
 			store_ids (List[str]): Required collection identifiers or configured labels.
-			model (str): Required Grok model retained by the operation.
-			filter (str): Optional document metadata filter.
+			model (str): Required Grok model used for generation.
+			filter (str): Compatibility argument; nonempty filters are unsupported for grounded generation.
 		
 		Returns:
-			Any: Semantic-search matches returned by xAI.
+			str: Generated grounded response.
 		
 		Raises:
 			Error: Re-raised after the exception is logged.
@@ -4339,16 +4439,13 @@ class Collections( Grok ):
 			self.model = model
 			self.filter = filter
 			self.collection_ids = [ self.get_collection_id( item ) for item in self.store_ids ]
-			self.client = Client( api_key=self.api_key, management_api_key=self.management_key,
-				timeout=self.timeout, )
-			
+			self.client = Client( api_key=self.api_key, management_api_key=self.management_key, timeout=self.timeout )
+			self.tool_settings = { 'collection_ids': self.collection_ids }
 			if self.filter:
-				self.response = self.client.collections.search( query=self.prompt,
-					collection_ids=self.collection_ids, filter=self.filter, )
-			else:
-				self.response = self.client.collections.search( query=self.prompt,
-					collection_ids=self.collection_ids, )
-			
+				throw_if( 'grounded_filter', self.filter )
+			self.chat = self.client.chat.create( model=self.model, tools=[ collections_search( **self.tool_settings ) ] )
+			self.chat.append( user( self.prompt ) )
+			self.response = self.chat.sample( )
 			return self.get_text_output( self.response )
 		except Exception as e:
 			if isinstance( e, Error ):
@@ -4357,7 +4454,7 @@ class Collections( Grok ):
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Collections'
-			exception.method = 'survey( self, **kwargs )'
+			exception.method = 'survey( self, **args )'
 			Logger( ).write( exception )
 			raise exception
 	
@@ -4365,7 +4462,7 @@ class Collections( Grok ):
 		"""Return member names.
 		
 		Purpose:
-			Returns public members exposed by the Grok VectorStores wrapper.
+			Returns public members exposed by the Grok Collections wrapper.
 		
 		Returns:
 			List[str]: Public member names.
@@ -4383,4 +4480,4 @@ class Collections( Grok ):
 			'normalize_collection', 'normalize_collection_list', 'get_text_output', 'create',
 			'list', 'retrieve', 'update', 'delete', 'add_document', 'list_documents',
 			'retrieve_document', 'regenerate_document', 'remove_document', 'batch_get_documents',
-			'search', 'survey', ]
+			'retrieve_matches', 'search', 'survey', ]
