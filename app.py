@@ -5836,7 +5836,9 @@ elif mode == 'Images':
 		if True:
 			return image.generate( prompt=prompt, model=model,
 				number=int( st.session_state.get( 'image_number', 1, ) ), aspect_ratio=str(
-					st.session_state.get( 'image_aspect_ratio', 'auto', ) or 'auto' ), )
+					st.session_state.get( 'image_aspect_ratio', 'auto', ) or 'auto' ),
+				resolution=st.session_state.get( 'image_size' ) or 'auto',
+				quality=st.session_state.get( 'image_quality' ) or 'auto', )
 		
 		raise ValueError( f'Unsupported Images provider: {provider_name}' )
 	
@@ -5895,7 +5897,9 @@ elif mode == 'Images':
 			return image.edit( prompt=prompt, model=model, path=path, image_url='',
 				aspect_ratio=str( st.session_state.get( 'image_aspect_ratio', 'auto',
 				) or 'auto' ),
-				number=int( st.session_state.get( 'image_number', 1, ) ), )
+				number=int( st.session_state.get( 'image_number', 1, ) ),
+				resolution=st.session_state.get( 'image_size' ) or 'auto',
+				quality=st.session_state.get( 'image_quality' ) or 'auto', )
 		
 		raise ValueError( f'Unsupported Images provider: {provider_name}' )
 	
@@ -6024,8 +6028,12 @@ elif mode == 'Images':
 							key='image_aspect_ratio', index=None, placeholder='Options',
 							disabled=not aspect_options, help='Grok output image aspect ratio.', )
 						
-						st.session_state[ 'image_size' ] = ''
-						st.session_state[ 'image_quality' ] = ''
+						size_options = get_image_options( image, 'size_options', [ 'auto' ] )
+						quality_options = get_image_options( image, 'quality_options', [ 'auto' ] ) if st.session_state.get( 'image_model' ) == 'grok-imagine-image-2.0' else [ 'auto' ]
+						sanitize_image_selection( 'image_size', size_options, 'auto' )
+						sanitize_image_selection( 'image_quality', quality_options, 'auto' )
+						st.selectbox( label='Resolution', options=size_options, key='image_size', disabled=len( size_options ) <= 1 )
+						st.selectbox( label='Quality', options=quality_options, key='image_quality', disabled=len( quality_options ) <= 1 )
 						st.session_state[ 'image_style' ] = ''
 						st.session_state[ 'image_mime_type' ] = ''
 						st.session_state[ 'image_compression' ] = 0.0
@@ -11048,14 +11056,14 @@ elif mode == 'Collections':
 			with search_c2:
 				st.slider( label='Maximum Results', min_value=1, max_value=50, step=1,
 					key='collections_max_results',
-					help=('Retained as Collection-search state for display and future '
-					      'wrapper support.'), )
+					help='The native retrieval wrapper does not expose a result limit.', disabled=True, )
 			
 			query_c1, query_c2 = st.columns( [ 0.40, 0.60 ], border=True, gap='xxsmall', )
 			# ----- Metadata -----
 			with query_c1:
 				st.text_input( label='Metadata Filter', key='collections_filter',
-					placeholder='Optional xAI Collection filter expression.', width='stretch', )
+					placeholder='Optional xAI Collection filter expression.', width='stretch',
+					help='Applies to direct retrieval only. Collection chat does not support metadata filters.', )
 			
 			# ----- Query -----
 			with query_c2:
@@ -11076,9 +11084,8 @@ elif mode == 'Collections':
 						
 						throw_if( 'collection_id', collection_id )
 						throw_if( 'query', query_text )
-						throw_if( 'model', model )
-						result = collection.search( prompt=query_text, store_id=collection_id,
-							model=model, filter=str( st.session_state.get( 'collections_filter',
+						result = collection.retrieve_matches( prompt=query_text, store_id=collection_id,
+							filter=str( st.session_state.get( 'collections_filter',
 								'', ) or '' ), )
 						
 						st.session_state[ 'collections_results' ] = result
@@ -11196,8 +11203,7 @@ elif mode == 'Collections':
 				
 				with st.spinner( 'Searching the Collection…' ):
 					response = collection.search( prompt=conversation_prompt,
-						store_id=collection_id, model=model,
-						filter=str( st.session_state.get( 'collections_filter', '' ) or '' ), )
+						store_id=collection_id, model=model, )
 				
 				response_text = response if isinstance( response, str ) else json.dumps(
 					normalize_storage_object( response ), indent=2, default=str, )
