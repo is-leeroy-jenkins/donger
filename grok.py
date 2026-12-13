@@ -85,28 +85,28 @@ def encode_image( image_path: str ) -> str:
 		raise exception
 
 def throw_if( name: str, value: object ) -> None:
-	"""Validate that a required argument has a usable value.
-
+	"""Throw if.
+	
 	Purpose:
-		Provides a shared argument guard for provider calls, file operations, and configuration
-		builders. The helper raises a clear ``ValueError`` when a required value is missing,
-		blank, or an empty collection.
-
+	    Validates that a required argument contains a usable value before the surrounding workflow
+	    continues. This guard centralizes early validation so provider wrappers and UI routines
+	    fail
+	    with consistent, readable error messages.
+	
 	Args:
-		name (str): Name of the argument being validated.
-		value (object): Runtime value to validate.
-
-	Raises:
-		ValueError: Raised when ``value`` is ``None``, blank, or an empty collection.
-	"""
+	    name (str): Name value used by the operation.
+	    value (object): Value used by the operation.
+	
+	Returns:
+	    None: This function performs its work through side effects and does not return a value."""
 	if value is None:
-		raise ValueError( f'Argument "{name}" cannot be empty!' )
+		raise ValueError( f'Argument "{name}" cannot be None.' )
 	
 	if isinstance( value, str ) and not value.strip( ):
-		raise ValueError( f'Argument "{name}" cannot be empty!' )
-	
-	if isinstance( value, (list, tuple, dict, set) ) and len( value ) == 0:
-		raise ValueError( f'Argument "{name}" cannot be empty!' )
+		raise ValueError( f'Argument "{name}" cannot be empty.' )
+
+	if isinstance( value, ( list, tuple, dict, set, bytes, bytearray ) ) and not value:
+		raise ValueError( f'Argument "{name}" cannot be empty.' )
 
 class Grok( ):
 	"""Shared xAI client configuration and provider state.
