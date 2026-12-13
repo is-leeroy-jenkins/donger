@@ -3864,7 +3864,9 @@ class Collections( Grok ):
 			Logger( ).write( exception )
 			raise exception
 
-	def execute_management_request( self, method: str, path: str, params: Optional[ Dict[ str, Any ] ]=None, payload: Optional[ Dict[ str, Any ] ]=None ) -> Any:
+	def execute_management_request( self, method: str, path: str,
+		params: Optional[ Dict[ str, Any ] ]=None,
+		payload: Optional[ Dict[ str, Any ] ]=None ) -> Any:
 		"""Execute Management API request.
 		
 		Purpose:
@@ -4083,7 +4085,8 @@ class Collections( Grok ):
 			Logger( ).write( exception )
 			raise exception
 
-	def list( self, limit: int=100, order: str='desc', sort_by: str='collection_name', pagination_token: str='', filter: str='', team_id: str='' ) -> List[ Dict[ str, Any ] ]:
+	def list( self, limit: int=100, order: str='desc', sort_by: str='collection_name',
+		pagination_token: str='', filter: str='', team_id: str='' ) -> List[ Dict[ str, Any ] ]:
 		"""List collections.
 		
 		Purpose:
@@ -4319,7 +4322,8 @@ class Collections( Grok ):
 			Logger( ).write( exception )
 			raise exception
 
-	def list_documents( self, store_id: str, limit: int=100, order: str='desc', sort_by: str='name', pagination_token: str='', filter: str='', team_id: str='' ) -> List[ Dict[ str, Any ] ]:
+	def list_documents( self, store_id: str, limit: int=100, order: str='desc', sort_by: str='name',
+		pagination_token: str='', filter: str='', team_id: str='' ) -> List[ Dict[ str, Any ] ]:
 		"""List collection documents.
 		
 		Purpose:
