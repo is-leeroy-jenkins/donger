@@ -115,7 +115,7 @@ def throw_if( name: str, value: object ) -> None:
 	if name == 'number' and ( type( value ) is not int or not 1 <= value <= 10 ):
 		raise ValueError( 'number must be an integer between 1 and 10.' )
 
-	if name == 'text' and len( value ) > 60000:
+	if name == 'speech_text' and ( not isinstance( value, str ) or len( value ) > 60000 ):
 		raise ValueError( 'text must not exceed 60000 characters.' )
 
 	if name == 'speed' and ( type( value ) not in ( int, float ) or not 0.7 <= value <= 1.5 ):
@@ -128,11 +128,18 @@ def throw_if( name: str, value: object ) -> None:
 	if name in ( 'text_normalization', 'with_timestamps' ) and type( value ) is not bool:
 		raise TypeError( f'Argument "{name}" must be a Boolean.' )
 
+	if name == 'reasoning_effort':
+		if not isinstance( value, tuple ) or len( value ) != 2:
+			raise TypeError( 'Expected a model and reasoning effort.' )
+		model, effort = value
+		if effort not in cfg.GROK_REASONING_EFFORTS.get( model, ( ) ):
+			raise ValueError( f'Reasoning effort {effort!r} is unsupported for {model}.' )
+
 class Grok( ):
 	"""Grok class.
 	
 	Purpose:
-	    Defines the Grok component used by the Boo application. The class groups related provider
+	    Defines the Grok component used by the Donger application. The class groups related provider
 	    configuration, runtime state, helper methods, and API-facing behavior so Streamlit
 	    workflows can
 	    call a consistent interface.
@@ -158,6 +165,7 @@ class Grok( ):
 	    instructions (Optional[str]): Stores instructions for the component runtime state.
 	    content (Optional[str]): Stores content for the component runtime state.
 	    messages (Optional[List[Dict[str, Any]]]): Stores messages for the component runtime state.
+		    collections (Optional[Dict[str, str]]): Configured collection mappings.
 	    stores (Optional[Dict[str, str]]): Stores stores for the component runtime state.
 	    files (Optional[Dict[str, str]]): Stores files for the component runtime state."""
 	api_key: Optional[ str ]
@@ -177,6 +185,7 @@ class Grok( ):
 	instructions: Optional[ str ]
 	content: Optional[ str ]
 	messages: Optional[ List[ Dict[ str, Any ] ] ]
+	collections: Optional[ Dict[ str, str ] ]
 	stores: Optional[ Dict[ str, str ] ]
 	files: Optional[ Dict[ str, str ] ]
 	
@@ -280,7 +289,7 @@ class Chat( Grok ):
 	response: Any
 	usage: Any
 	
-	def __init__( self, model: str = 'grok-4.20' ) -> None:
+	def __init__( self, model: str = 'grok-4.3' ) -> None:
 		"""Initialize instance.
 		
 		Purpose:
@@ -340,9 +349,7 @@ class Chat( Grok ):
 		Returns:
 			List[str]: Available Grok model identifiers.
 		"""
-		return [ 'grok-4.20', 'grok-4.20-reasoning', 'grok-4.20-multi-agent', 'grok-4.5', 'grok-4',
-			'grok-4-latest', 'grok-4-fast-reasoning', 'grok-4-fast-non-reasoning',
-			'grok-code-fast-1', 'grok-3', 'grok-3-mini', 'grok-3-fast', 'grok-3-mini-fast', ]
+		return cfg.GROK_TEXT_MODELS.copy( )
 	
 	@property
 	def include_options( self ) -> List[ str ]:
@@ -446,8 +453,7 @@ class Chat( Grok ):
 		"""
 		try:
 			throw_if( 'model', model )
-			return model in [ 'grok-4.20-reasoning', 'grok-4.20-multi-agent', 'grok-4.5',
-				'grok-4-fast-reasoning', 'grok-3-mini', 'grok-3-mini-fast', ]
+			return model in cfg.GROK_REASONING_EFFORTS
 		except Exception as e:
 			if isinstance( e, Error ):
 				raise
@@ -685,7 +691,8 @@ class Chat( Grok ):
 			if self.previous_response_id:
 				self.chat_values[ 'previous_response_id' ] = (self.previous_response_id)
 			
-			if self.reasoning and self.supports_reasoning_model( self.model ):
+			if self.reasoning:
+				throw_if( 'reasoning_effort', ( self.model, self.reasoning ) )
 				self.chat_values[ 'reasoning_effort' ] = self.reasoning
 			
 			if self.response_format is not None:
@@ -1042,7 +1049,7 @@ class Images( Grok ):
 		Returns:
 			List[str]: Supported Grok image model identifiers.
 		"""
-		return [ 'grok-imagine-image', ]
+		return cfg.GROK_GENERATION.copy( )
 	
 	@property
 	def analysis_model_options( self ) -> List[ str ]:
@@ -1054,9 +1061,7 @@ class Images( Grok ):
 		Returns:
 			List[str]: Supported Grok image-analysis model identifiers.
 		"""
-		return [ 'grok-4.20-reasoning', 'grok-4.20', 'grok-4.5', 'grok-4', 'grok-4-latest',
-			'grok-4-fast-reasoning', 'grok-4-fast-non-reasoning', 'grok-3', 'grok-3-mini',
-			'grok-3-fast', 'grok-3-mini-fast', ]
+		return cfg.GROK_ANALYSIS.copy( )
 	
 	@property
 	def aspect_options( self ) -> List[ str ]:
@@ -1615,7 +1620,7 @@ class Files( Grok ):
 	next_token: str
 	documents: Dict[ str, str ]
 	
-	def __init__( self, model: str = 'grok-4.20' ) -> None:
+	def __init__( self, model: str = 'grok-4.3' ) -> None:
 		"""Initialize instance.
 		
 		Purpose:
@@ -1675,9 +1680,7 @@ class Files( Grok ):
 		Returns:
 			List[str]: Supported Grok model identifiers.
 		"""
-		return [ 'grok-4.20-reasoning', 'grok-4.20', 'grok-4.5', 'grok-4', 'grok-4-latest',
-			'grok-4-fast-reasoning', 'grok-4-fast-non-reasoning', 'grok-code-fast-1', 'grok-3',
-			'grok-3-mini', 'grok-3-fast', 'grok-3-mini-fast', ]
+		return cfg.GROK_TEXT_MODELS.copy( )
 	
 	@property
 	def purpose_options( self ) -> List[ str ]:
@@ -2671,7 +2674,7 @@ class TTS( Grok ):
 			Error: Re-raised after the exception is logged.
 		"""
 		try:
-			throw_if( 'text', text )
+			throw_if( 'speech_text', text )
 			throw_if( 'speed', speed )
 			throw_if( 'optimize_streaming_latency', optimize_streaming_latency )
 			throw_if( 'text_normalization', text_normalization )
@@ -2793,7 +2796,7 @@ class Translation( Grok ):
 	duration: float
 	words: List[ Dict[ str, Any ] ]
 	
-	def __init__( self, model: str = 'grok-4.20' ) -> None:
+	def __init__( self, model: str = 'grok-4.3' ) -> None:
 		"""Initialize instance.
 		
 		Purpose:
@@ -2839,9 +2842,7 @@ class Translation( Grok ):
 		Returns:
 			List[str]: Supported Grok text model identifiers.
 		"""
-		return [ 'grok-4.20', 'grok-4.20-reasoning', 'grok-4.20-multi-agent', 'grok-4.5', 'grok-4',
-			'grok-4-latest', 'grok-4-fast-reasoning', 'grok-4-fast-non-reasoning', 'grok-3',
-			'grok-3-mini', 'grok-3-fast', 'grok-3-mini-fast', ]
+		return cfg.GROK_TEXT_MODELS.copy( )
 	
 	@property
 	def language_options( self ) -> List[ str ]:
@@ -3498,7 +3499,7 @@ class Collections( Grok ):
 	collections: Dict[ str, str ]
 	documents: Dict[ str, str ]
 	
-	def __init__( self, model: str = 'grok-4.20' ) -> None:
+	def __init__( self, model: str = 'grok-4.3' ) -> None:
 		"""Initialize instance.
 		
 		Purpose:
@@ -3557,9 +3558,7 @@ class Collections( Grok ):
 		Returns:
 			List[str]: Supported Grok model identifiers.
 		"""
-		return [ 'grok-4.20', 'grok-4.20-reasoning', 'grok-4.20-multi-agent', 'grok-4.5', 'grok-4',
-			'grok-4-latest', 'grok-4-fast-reasoning', 'grok-4-fast-non-reasoning', 'grok-3',
-			'grok-3-mini', 'grok-3-fast', 'grok-3-mini-fast', ]
+		return cfg.GROK_TEXT_MODELS.copy( )
 	
 	@property
 	def order_options( self ) -> List[ str ]:
