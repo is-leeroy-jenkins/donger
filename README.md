@@ -95,6 +95,12 @@ ___
 | 🧩 **Prompt Engineering** | Create, search, edit, version, convert, and delete reusable prompt records |
 | 🏛️ **Data Management** | Import, profile, filter, visualize, export, index, alter, and query local SQLite data |
 
+## Architechture
+![](https://github.com/is-leeroy-jenkins/donger/blob/main/resources/images/donger-architecture.png)
+
+___
+
+
 
 ## Model Integration
 
@@ -242,8 +248,10 @@ The repository must also contain the project-local `grok` and `boogr` package im
 Local prompt and data records persist in SQLite. Streamlit interaction state is session-scoped.
 xAI-hosted files and Collections persist according to the xAI account and API lifecycle.
 
+## API
+[](https://github.com/is-leeroy-jenkins/donger/blob/main/resources/images/donger-classmap.png)
+___
 
-## Federal 
 ## 🖥 Core Runtime Requirements
 
 | Category                     | Component / Library           | Required          | Purpose / Notes                                                     |
