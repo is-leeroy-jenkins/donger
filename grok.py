@@ -52,7 +52,6 @@ from pathlib import Path
 from typing import Any, List, Optional, Dict, Union
 import config as cfg
 from boogr import Error, Logger
-from pydantic import BaseModel
 from xai_sdk.proto import chat_pb2
 from xai_sdk import Client
 from xai_sdk.tools import web_search, x_search, collections_search, code_execution
@@ -74,7 +73,7 @@ def encode_image( image_path: str ) -> str:
 	    Error: Logged file-access or argument error.
 	"""
 	try:
-		throw_if( 'path', image_path )
+		throw_if( 'image_path', image_path )
 		with open( image_path, 'rb' ) as image_file:
 			return base64.b64encode( image_file.read( ) ).decode( 'utf-8' )
 	except Exception as e:
@@ -108,93 +107,6 @@ def throw_if( name: str, value: object ) -> None:
 
 	if isinstance( value, ( list, tuple, dict, set, bytes, bytearray ) ) and not value:
 		raise ValueError( f'Argument "{name}" cannot be empty.' )
-
-	# Required Argument Types
-	if name in ( 'model', 'prompt', 'path', 'file_path', 'file_id', 'query',
-		'text', 'target_language', 'store_id', 'collection_id', 'method', 'name',
-		'mime_type', 'image_url', 'output_text', 'transcript', 'translation', ) and not isinstance( value, str ):
-		raise TypeError( f'Argument "{name}" must be a string.' )
-
-	if name in ( 'file_ids', 'store_ids', 'vector_store_ids' ) and (
-		not isinstance( value, list ) or any(
-			not isinstance( item, str ) or not item.strip( ) for item in value ) ):
-		raise ValueError( f'Argument "{name}" must contain nonempty strings.' )
-
-	if name in ( 'file_data', 'collection', 'payload' ) and not isinstance( value, dict ):
-		raise TypeError( f'Argument "{name}" must be a dictionary.' )
-
-	if name in ( 'image_data', 'audio' ) and not isinstance( value, bytes ):
-		raise TypeError( f'Argument "{name}" must contain bytes.' )
-
-
-	if name == 'speech_text' and ( not isinstance( value, str ) or len( value ) > 60000 ):
-		raise ValueError( 'text must not exceed 60000 characters.' )
-
-
-	if name == 'tool_name' and value not in ( 'web_search', 'x_search', 'collections_search', 'code_execution' ):
-		raise ValueError( f'Unsupported tool: {value}' )
-
-	if name == 'native_tool' and not isinstance( value, chat_pb2.Tool ):
-		raise TypeError( 'Expected an xAI SDK Tool object.' )
-
-	if name == 'response_format' and not (
-		isinstance( value, chat_pb2.ResponseFormat ) or
-		( isinstance( value, type ) and issubclass( value, BaseModel ) ) or
-		( isinstance( value, str ) and value in ( 'text', 'json_object', 'json_schema' ) ) ):
-		raise ValueError( 'Unsupported response format.' )
-
-	if name == 'response_schema' and not (
-		isinstance( value, dict ) or
-		( isinstance( value, type ) and issubclass( value, BaseModel ) ) ):
-		raise TypeError( 'Expected a JSON schema dictionary or Pydantic model class.' )
-
-	if name == 'context_message':
-		if not isinstance( value, dict ) or value.get( 'role' ) not in ( 'system', 'user', 'assistant' ):
-			raise ValueError( 'Unsupported conversation message role.' )
-		content = value.get( 'content' )
-		if not isinstance( content, str ) or not content.strip( ):
-			raise ValueError( 'Conversation messages must contain nonempty text.' )
-
-	if name == 'grounded_filter':
-		raise ValueError( 'The native collections search tool does not support metadata filters.' )
-
-	if name == 'expires_after' and ( type( value ) is not int or ( value != 0 and not 3600 <= value <= 2592000 ) ):
-		raise ValueError( 'File expiration must be zero or between 3600 and 2592000 seconds.' )
-
-	if name == 'method' and value not in ( 'GET', 'POST', 'PUT', 'PATCH', 'DELETE' ):
-		raise ValueError( 'Unsupported management HTTP method.' )
-
-	if name == 'stt_options':
-		model, formatting, language, terms, multichannel = value
-		if model != 'grok-voice-transcribe-2.0':
-			raise ValueError( 'Unsupported transcription model.' )
-		if type( formatting ) is not bool or type( multichannel ) is not bool:
-			raise TypeError( 'Transcription flags must be Boolean.' )
-		if formatting and not language:
-			raise ValueError( 'Text formatting requires a language.' )
-		items = [ terms ] if isinstance( terms, str ) and terms else terms
-		if items and ( not isinstance( items, list ) or len( items ) > 100 or any( not isinstance( item, str ) or not item.strip( ) or len( item ) > 50 for item in items ) ):
-			raise ValueError( 'Provide at most 100 nonempty keyterms of at most 50 characters.' )
-
-	if name == 'image_options':
-		model, number, aspect, resolution, quality, output = value
-		if model not in cfg.GROK_GENERATION:
-			raise ValueError( 'Unsupported image model.' )
-		if type( number ) is not int or not 1 <= number <= 10:
-			raise ValueError( 'Image count must be between 1 and 10.' )
-		if aspect not in ( 'auto', '1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3', '2:1', '1:2', '19.5:9', '9:19.5', '20:9', '9:20' ):
-			raise ValueError( 'Unsupported aspect ratio.' )
-		if resolution not in ( 'auto', '1k', '2k' ) or quality not in ( 'auto', 'low', 'medium' ):
-			raise ValueError( 'Unsupported image resolution or quality.' )
-		if quality != 'auto' and model != 'grok-imagine-image-2.0':
-			raise ValueError( 'Quality selection requires Grok Imagine Image 2.0.' )
-		if output not in ( 'url', 'b64_json' ):
-			raise ValueError( 'Unsupported image output format.' )
-
-	if name == 'image_source':
-		path, url = value
-		if bool( path ) == bool( url ):
-			raise ValueError( 'Supply exactly one local image path or image URL.' )
 
 class Grok( ):
 	"""Shared xAI client configuration and provider state.
@@ -579,11 +491,9 @@ class Chat( Grok ):
 					self.tool_settings = selected_tool.copy( )
 					self.tool_name = self.tool_settings.pop( 'type', '' )
 				else:
-					throw_if( 'native_tool', selected_tool )
 					self.tool_objects.append( selected_tool )
 					continue
 
-				throw_if( 'tool_name', self.tool_name )
 				if self.tool_name == 'web_search':
 					if self.allowed_domains:
 						self.tool_settings.setdefault( 'allowed_domains', self.allowed_domains )
@@ -596,6 +506,8 @@ class Chat( Grok ):
 					self.tool_objects.append( collections_search( **self.tool_settings ) )
 				elif self.tool_name == 'code_execution':
 					self.tool_objects.append( code_execution( **self.tool_settings ) )
+				else:
+					raise NotImplementedError( f'Unsupported tool: {self.tool_name}' )
 
 			return self.tool_objects
 		except Exception as e:
@@ -629,7 +541,6 @@ class Chat( Grok ):
 			if self.response_format is None or self.response_format == '':
 				return None
 
-			throw_if( 'response_format', format )
 			if self.response_format == 'text':
 				return None
 
@@ -786,8 +697,6 @@ class Chat( Grok ):
 		try:
 			self.context = context if context is not None else [ ]
 			for item in self.context:
-				throw_if( 'context_message', item )
-				
 				self.role = item[ 'role' ]
 				self.message_content = item[ 'content' ]
 				
@@ -801,6 +710,9 @@ class Chat( Grok ):
 				
 				if self.role == 'assistant':
 					self.chat.append( assistant( self.message_content ) )
+					continue
+
+				raise NotImplementedError( f'Unsupported conversation role: {self.role}' )
 		except Exception as e:
 			if isinstance( e, Error ):
 				raise
@@ -1431,7 +1343,6 @@ class Images( Grok ):
 			throw_if( 'model', model )
 			self.prompt = prompt
 			self.model = model
-			throw_if( 'image_options', ( model, number, aspect_ratio, resolution, quality, response_format ) )
 			self.number = number
 			self.aspect_ratio = aspect_ratio
 			self.resolution = resolution
@@ -1543,17 +1454,13 @@ class Images( Grok ):
 			throw_if( 'model', model )
 			self.prompt = prompt
 			self.model = model
-			throw_if( 'image_source', ( path, image_url ) )
 			self.image_path = path
 			self.file_path = path
 			self.image_url = image_url
 			self.aspect_ratio = aspect_ratio
-			throw_if( 'image_options', ( model, number, aspect_ratio, resolution, quality, response_format ) )
 			self.number = number
 			if not self.image_url:
 				self.image_url = self.build_image_url( self.image_path )
-			else:
-				throw_if( 'image_url', image_url )
 			self.resolution = resolution
 			self.quality = quality
 			self.response_format = response_format
@@ -1916,7 +1823,6 @@ class Files( Grok ):
 			self.file_path = file_path
 			self.file_name = file_name or Path( self.file_path ).name
 			self.purpose = purpose
-			throw_if( 'expires_after', expires_after )
 			self.expires_after = expires_after
 			self.headers = self.get_headers( )
 			self.params = { 'purpose': self.purpose, }
@@ -2770,7 +2676,7 @@ class TTS( Grok ):
 			Error: Re-raised after the exception is logged.
 		"""
 		try:
-			throw_if( 'speech_text', text )
+			throw_if( 'text', text )
 			self.response = None
 			self.audio = b''
 			self.result = { }
@@ -3370,7 +3276,6 @@ class Transcription( Grok ):
 		"""
 		try:
 			throw_if( 'path', path )
-			throw_if( 'stt_options', ( model, format, language, keyterm, multichannel ) )
 			self.transcript = ''
 			self.result = { }
 			self.words = [ ]
@@ -4480,7 +4385,7 @@ class Collections( Grok ):
 			throw_if( 'prompt', prompt )
 			throw_if( 'store_id', store_id )
 			if filter != '':
-				throw_if( 'grounded_filter', filter )
+				raise NotImplementedError( 'The xAI SDK does not support filtered collection searches.' )
 			self.prompt = prompt
 			self.store_id = store_id
 			self.collection_id = self.collections.get( self.store_id, self.store_id )
@@ -4524,7 +4429,7 @@ class Collections( Grok ):
 			throw_if( 'store_id', store_id )
 			throw_if( 'model', model )
 			if filter != '':
-				throw_if( 'grounded_filter', filter )
+				raise NotImplementedError( 'The xAI SDK does not support filtered collection searches.' )
 			self.prompt = prompt
 			self.store_id = store_id
 			self.model = model
@@ -4572,7 +4477,7 @@ class Collections( Grok ):
 			throw_if( 'store_ids', store_ids )
 			throw_if( 'model', model )
 			if filter != '':
-				throw_if( 'grounded_filter', filter )
+				raise NotImplementedError( 'The xAI SDK does not support filtered collection searches.' )
 			self.prompt = prompt
 			self.store_ids = store_ids
 			self.model = model
