@@ -2877,7 +2877,7 @@ class Translation( Grok ):
 		mime_type (str): Source audio MIME type.
 		source_language (str): Optional language code used for transcript formatting.
 		target_language (str): Required translation target language.
-		text_format (bool): Indicates whether inverse text normalization is enabled.
+		text_format (bool): Enables text formatting with an explicit supported source language.
 		keyterm (str): Optional transcription-bias term.
 		model (str): Grok text model used for translation.
 		prompt (str): Translation prompt sent to the Grok model.
@@ -2912,6 +2912,8 @@ class Translation( Grok ):
 	model: Optional[ str ]
 	prompt: Optional[ str ]
 	response: Optional[ Any ]
+	text_format: Optional[ bool ]
+	transcriber: Optional[ 'Transcription' ]
 	transcript: Optional[ str ]
 	translation: Optional[ str ]
 	result: Optional[ Dict[ str, Any ] ]
@@ -2921,7 +2923,7 @@ class Translation( Grok ):
 	duration: Optional[ float ]
 	words: Optional[ List[ Dict[ str, Any ] ] ]
 	
-	def __init__( self, model: str='grok-voice-transcribe-2.0' ) -> None:
+	def __init__( self, model: str='grok-4.3' ) -> None:
 		"""Initialize instance.
 		
 		Purpose:
@@ -2947,8 +2949,9 @@ class Translation( Grok ):
 		self.prompt = ''
 		self.instructions = ''
 		self.response = None
-		self.transcriber = None
 		self.transcription_response = None
+		self.transcriber = Transcription( )
+		self.suffix = ''
 		self.transcript = ''
 		self.translation = ''
 		self.result = { }
@@ -2969,7 +2972,7 @@ class Translation( Grok ):
 		Returns:
 			List[str]: Supported Grok text model identifiers.
 		"""
-		return cfg.GROK_TEXT_MODELS.copy( )
+		return [ model for model in cfg.GROK_TEXT_MODELS if model != 'grok-build-0.1' ]
 
 	@property
 	def language_options( self ) -> List[ str ]:
@@ -2982,8 +2985,7 @@ class Translation( Grok ):
 		Returns:
 			List[str]: Supported language-code values.
 		"""
-		return [ 'ar', 'cs', 'da', 'de', 'en', 'es', 'fa', 'fil', 'fr', 'hi', 'id', 'it', 'ja',
-			'ko', 'mk', 'ms', 'nl', 'pl', 'pt', 'ro', 'ru', 'sv', 'th', 'tr', 'vi', ]
+		return self.transcriber.language_options[ 1: ]
 
 	@property
 	def mime_options( self ) -> List[ str ]:
@@ -2995,8 +2997,7 @@ class Translation( Grok ):
 		Returns:
 			List[str]: Supported audio MIME-type values.
 		"""
-		return [ 'audio/mpeg', 'audio/mp3', 'audio/wav', 'audio/x-wav', 'audio/flac', 'audio/ogg',
-			'audio/webm', 'audio/mp4', 'audio/aac', 'audio/m4a', ]
+		return self.transcriber.mime_options
 
 	@property
 	def format_options( self ) -> List[ bool ]:
@@ -3018,23 +3019,21 @@ class Translation( Grok ):
 			Determines the MIME type of a required local audio file from its extension.
 		
 		Args:
-			path (str): Required local audio-file path.
+			path (str): Required local audio container file, up to 500 MB.
 		
 		Returns:
 			str: Audio MIME type.
 		
 		Raises:
-			Error: Re-raised after the exception is logged.
+			Error: Raised after logging a validation or provider failure.
 		"""
 		try:
-			throw_if( 'path', path )
-			self.audio_path = path
-			self.suffix = Path( self.audio_path ).suffix.lower( )
-			self.mime_type = { '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.flac': 'audio/flac',
-				'.ogg': 'audio/ogg', '.webm': 'audio/webm', '.m4a': 'audio/mp4',
-				'.mp4': 'audio/mp4', '.aac': 'audio/aac', }.get( self.suffix,
-				'application/octet-stream', )
+			self.mime_type = self.transcriber.get_mime_type( path )
+			self.audio_path = self.transcriber.audio_path
+			self.suffix = self.transcriber.suffix
 			return self.mime_type
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -3043,8 +3042,7 @@ class Translation( Grok ):
 			Logger( ).write( exception )
 			raise exception
 
-	def transcribe( self, path: str, source_language: str='', text_format: bool=False,
-		mime_type: str='', keyterm: str='' ) -> str:
+	def transcribe( self, path: str, source_language: str='', text_format: bool=False, mime_type: str='', keyterm: str='' ) -> str:
 		"""Transcribe source audio.
 		
 		Purpose:
@@ -3052,21 +3050,28 @@ class Translation( Grok ):
 			using optional language-formatting and keyterm controls.
 		
 		Args:
-			path (str): Required local audio-file path.
+			path (str): Required local audio container file, up to 500 MB.
 			source_language (str): Optional language code used with text formatting. Defaults to ''.
-			text_format (bool): Indicates whether inverse text normalization is enabled. Defaults to False.
+			text_format (bool): Enables text formatting with an explicit supported source language. Defaults to False.
 			mime_type (str): Optional source-audio MIME type. Defaults to ''.
-			keyterm (str): Optional term used to bias transcription. Defaults to ''.
+			keyterm (str): Optional transcription term of at most 50 characters. Defaults to ''.
 		
 		Returns:
 			str: Generated source transcript.
 		
 		Raises:
-			Error: Re-raised after the exception is logged.
+			Error: Raised after logging a validation or provider failure.
 		"""
 		try:
-			throw_if( 'path', path )
-			self.transcriber = Transcription( )
+			self.translation = ''
+			self.response_content = ''
+			self.response = None
+			self.transcription_response = None
+			self.transcript = ''
+			self.result = { }
+			self.words = [ ]
+			self.duration = 0.0
+			self.transcriber.timeout = self.timeout
 			self.audio_path = path
 			self.source_language = source_language
 			self.text_format = text_format
@@ -3076,6 +3081,7 @@ class Translation( Grok ):
 				self.text_format, self.mime_type, self.keyterm )
 			self.source_language = self.transcriber.language
 			self.mime_type = self.transcriber.mime_type
+			self.suffix = self.transcriber.suffix
 			self.file_name = self.transcriber.file_name
 			self.transcription_response = self.transcriber.response
 			self.response = self.transcription_response
@@ -3084,6 +3090,8 @@ class Translation( Grok ):
 			self.words = self.transcriber.words
 			self.params = self.transcriber.params
 			return self.transcript
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -3102,11 +3110,11 @@ class Translation( Grok ):
 			str: Generated translated text or an empty string.
 		
 		Raises:
-			Error: Re-raised after the exception is logged.
+			Error: Raised after logging a validation or provider failure.
 		"""
 		try:
 			self.translation = ''
-			if self.response is None:
+			if self.response is None or self.response is self.transcription_response:
 				return self.translation
 			
 			self.response_content = self.response.content
@@ -3115,9 +3123,6 @@ class Translation( Grok ):
 			
 			return self.translation
 		except Exception as e:
-			if isinstance( e, Error ):
-				raise
-
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Translation'
@@ -3125,8 +3130,7 @@ class Translation( Grok ):
 			Logger( ).write( exception )
 			raise exception
 
-	def translate( self, path: str, target_language: str, model: str, source_language: str='',
-		text_format: bool=False, mime_type: str='', keyterm: str='', instruct: str='' ) -> str:
+	def translate( self, path: str, target_language: str, model: str, source_language: str='', text_format: bool=False, mime_type: str='', keyterm: str='', instruct: str='' ) -> str:
 		"""Translate spoken audio.
 		
 		Purpose:
@@ -3134,37 +3138,32 @@ class Translation( Grok ):
 			the transcript into a required target language through a required Grok text model.
 		
 		Args:
-			path (str): Required local audio-file path.
+			path (str): Required local audio container file, up to 500 MB.
 			target_language (str): Required target language or language code.
 			model (str): Required Grok text model identifier.
 			source_language (str): Optional source-language formatting code. Defaults to ''.
-			text_format (bool): Indicates whether inverse text normalization is enabled. Defaults to False.
+			text_format (bool): Enables text formatting with an explicit supported source language. Defaults to False.
 			mime_type (str): Optional source-audio MIME type. Defaults to ''.
-			keyterm (str): Optional term used to bias transcription. Defaults to ''.
+			keyterm (str): Optional transcription term of at most 50 characters. Defaults to ''.
 			instruct (str): Optional translation system instruction. Defaults to ''.
 		
 		Returns:
 			str: Generated translated text.
 		
 		Raises:
-			Error: Re-raised after the exception is logged.
+			Error: Raised after logging a validation or provider failure.
 		"""
 		try:
-			throw_if( 'path', path )
 			throw_if( 'target_language', target_language )
 			throw_if( 'model', model )
+			if not isinstance( target_language, str ) or not isinstance( instruct, str ):
+				raise TypeError( 'target_language and instruct must be text.' )
+			if model not in self.model_options:
+				raise ValueError( 'Select a configured Grok text model for translation.' )
 			self.target_language = target_language
 			self.model = model
 			self.instructions = instruct
-			self.translation = ''
-			self.response = None
-			self.audio_path = path
-			self.source_language = source_language
-			self.text_format = text_format
-			self.mime_type = mime_type
-			self.keyterm = keyterm
-			self.transcript = self.transcribe( self.audio_path, self.source_language,
-				self.text_format, self.mime_type, self.keyterm )
+			self.transcript = self.transcribe( path, source_language, text_format, mime_type, keyterm )
 			self.prompt = (f'Translate the following transcript into '
 			               f'{self.target_language}. Preserve the meaning, '
 			               f'tone, names, numbers, technical terms, and '
@@ -3180,6 +3179,8 @@ class Translation( Grok ):
 			self.translation = self.get_output_text( )
 			throw_if( 'translation', self.translation )
 			return self.translation
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -3200,6 +3201,7 @@ class Translation( Grok ):
 		return [ 'api_key', 'base_url', 'timeout', 'audio_path', 'file_name', 'mime_type',
 			'source_language', 'target_language', 'text_format', 'keyterm', 'model', 'prompt',
 			'instructions', 'response', 'transcript', 'translation', 'result', 'params', 'chat',
+			'transcriber', 'transcription_response', 'suffix', 'response_content',
 			'client', 'duration', 'words', 'model_options', 'language_options', 'mime_options',
 			'format_options', 'get_mime_type', 'transcribe', 'get_output_text', 'translate', ]
 
@@ -3218,8 +3220,8 @@ class Transcription( Grok ):
 		audio_path (str): Local audio-file path used by the current request.
 		file_name (str): Source audio filename.
 		mime_type (str): Source audio MIME type.
-		language (str): Optional source-language hint.
-		text_format (bool): Indicates whether inverse text normalization is enabled.
+		language (str): Source language code, required for text formatting.
+		text_format (bool): Enables text formatting with an explicit supported source language.
 		model (str): Transcription model identifier.
 		multichannel (bool): Transcribe channels independently.
 		keyterm (Union[str, List[str]]): Optional transcription-bias term.
@@ -3235,7 +3237,14 @@ class Transcription( Grok ):
 		output_format (bool): Whether to format recognized text.
 		suffix (str): Lowercase file extension used for MIME lookup.
 		timeout (float): Request deadline in seconds.
+		media_types (Dict[str, str]): Container extensions mapped to multipart media types.
 	"""
+	media_types: Dict[ str, str ] = {
+		'.mp3': 'audio/mpeg', '.mpeg': 'audio/mpeg', '.mpga': 'audio/mpeg', '.wav': 'audio/wav',
+		'.flac': 'audio/flac', '.ogg': 'audio/ogg', '.oga': 'audio/ogg', '.opus': 'audio/opus',
+		'.webm': 'audio/webm', '.m4a': 'audio/mp4', '.mp4': 'audio/mp4', '.aac': 'audio/aac',
+		'.mkv': 'video/x-matroska', '.avi': 'video/x-msvideo', '.mov': 'video/quicktime', }
+	model: Optional[ str ]
 	content_type: Optional[ str ]
 	filepath: Optional[ str ]
 	output_format: Optional[ bool ]
@@ -3287,6 +3296,7 @@ class Transcription( Grok ):
 		self.duration = 0.0
 		self.params = [ ]
 		self.content_type = ''
+		self.suffix = ''
 
 	@property
 	def format_options( self ) -> List[ bool ]:
@@ -3310,8 +3320,10 @@ class Transcription( Grok ):
 		Returns:
 			List[str]: Supported language-code values.
 		"""
-		return [ '', 'ar', 'cs', 'da', 'de', 'en', 'es', 'fa', 'fil', 'fr', 'hi', 'id', 'it', 'ja',
-			'ko', 'mk', 'ms', 'nl', 'pl', 'pt', 'ro', 'ru', 'sv', 'th', 'tr', 'vi', ]
+		return [ '', 'ar', 'bs', 'bg', 'yue', 'ca', 'zh', 'hr', 'cs', 'da', 'nl', 'en', 'fil',
+			'fi', 'fr', 'de', 'el', 'hi', 'hu', 'id', 'it', 'ja', 'ko', 'mk', 'ms', 'nb', 'fa',
+			'pl', 'pt', 'ro', 'ru', 'sk', 'es', 'sv', 'th', 'tr', 'uk', 'ur', 'vi',
+			'es-MX', 'es-ES', 'pt-BR', 'pt-PT', 'ar-EG', 'ar-AE', 'ar-SA' ]
 
 	@property
 	def mime_options( self ) -> List[ str ]:
@@ -3323,8 +3335,8 @@ class Transcription( Grok ):
 		Returns:
 			List[str]: Supported audio MIME-type values.
 		"""
-		return [ 'audio/mpeg', 'audio/mp3', 'audio/wav', 'audio/x-wav', 'audio/flac', 'audio/ogg',
-			'audio/webm', 'audio/mp4', 'audio/aac', 'audio/m4a', ]
+		return list( dict.fromkeys( self.media_types.values( ) ) ) + [
+			'audio/mp3', 'audio/x-wav', 'audio/m4a', 'audio/x-m4a', 'video/mp4', 'video/webm' ]
 
 	def get_mime_type( self, path: str ) -> str:
 		"""Get audio MIME type.
@@ -3333,22 +3345,21 @@ class Transcription( Grok ):
 			Determines the MIME type of a required local audio file from its extension.
 		
 		Args:
-			path (str): Required local audio-file path.
+			path (str): Required local audio container file, up to 500 MB.
 		
 		Returns:
 			str: Audio MIME type.
 		
 		Raises:
-			Error: Re-raised after the exception is logged.
+			Error: Raised after logging a validation or provider failure.
 		"""
 		try:
 			throw_if( 'path', path )
+			if not isinstance( path, ( str, Path ) ):
+				raise TypeError( 'path must be a local audio path.' )
 			self.audio_path = path
 			self.suffix = Path( self.audio_path ).suffix.lower( )
-			self.mime_type = { '.mp3': 'audio/mpeg', '.mpeg': 'audio/mpeg', '.wav': 'audio/wav',
-				'.flac': 'audio/flac', '.ogg': 'audio/ogg', '.oga': 'audio/ogg',
-				'.webm': 'audio/webm', '.m4a': 'audio/mp4', '.mp4': 'audio/mp4',
-				'.aac': 'audio/aac', }.get( self.suffix, '', )
+			self.mime_type = self.media_types.get( self.suffix, '' )
 			throw_if( 'mime_type', self.mime_type )
 			return self.mime_type
 		except Exception as e:
@@ -3359,9 +3370,7 @@ class Transcription( Grok ):
 			Logger( ).write( exception )
 			raise exception
 
-	def transcribe( self, path: str, language: str='', format: bool=False, mime_type: str='',
-		keyterm: Union[ str, List[ str ] ]='', model: str='grok-voice-transcribe-2.0',
-		multichannel: bool=False ) -> str:
+	def transcribe( self, path: str, language: str='', format: bool=False, mime_type: str='', keyterm: Union[ str, List[ str ] ]='', model: str='grok-voice-transcribe-2.0', multichannel: bool=False ) -> str:
 		"""Transcribe audio.
 		
 		Purpose:
@@ -3370,22 +3379,48 @@ class Transcription( Grok ):
 			MIME type, and keyterm-bias settings are included when supplied.
 		
 		Args:
-			path (str): Required local audio-file path.
-			language (str): Optional source-language hint. Defaults to ''.
-			format (bool): Indicates whether inverse text normalization is enabled. Defaults to False.
+			path (str): Required local audio container file, up to 500 MB.
+			language (str): Source language code, required for text formatting. Defaults to ''.
+			format (bool): Enables text formatting with an explicit supported source language. Defaults to False.
 			mime_type (str): Optional source-audio MIME type. Defaults to ''.
 			keyterm (Union[str, List[str]]): Up to 100 terms of 1–50 characters each. Defaults to ''.
 			model (str): Batch transcription model identifier. Defaults to 'grok-voice-transcribe-2.0'.
 			multichannel (bool): Request separate channel transcripts. Defaults to False.
 
 		Returns:
-			str: Generated transcript text.
+			str: Transcript text, falling back to channel texts in response order.
 		
 		Raises:
-			Error: Re-raised after the exception is logged.
+			Error: Raised after logging a validation or provider failure.
 		"""
 		try:
 			throw_if( 'path', path )
+			if not isinstance( path, ( str, Path ) ) or not Path( path ).is_file( ):
+				raise ValueError( 'Expected a local audio file.' )
+			if not 0 < Path( path ).stat( ).st_size <= 500 * 1024 * 1024:
+				raise ValueError( 'Audio must be nonempty and at most 500 MB.' )
+			if model != 'grok-voice-transcribe-2.0':
+				raise ValueError( 'Expected the grok-voice-transcribe-2.0 batch model.' )
+			if not isinstance( format, bool ) or not isinstance( multichannel, bool ):
+				raise TypeError( 'format and multichannel must be booleans.' )
+			if language not in self.language_options:
+				raise ValueError( 'Unsupported transcription language.' )
+			if format:
+				throw_if( 'language', language )
+				if language.split( '-' )[ 0 ] not in ( 'ar', 'zh', 'en', 'fr', 'de', 'ja', 'pt', 'ru', 'es', 'sv', 'vi' ):
+					raise ValueError( 'Text formatting is unavailable for this source language.' )
+			if not isinstance( keyterm, ( str, list ) ):
+				raise TypeError( 'keyterm must be text or a list of terms.' )
+			if keyterm:
+				terms = [ keyterm ] if isinstance( keyterm, str ) else keyterm
+				if len( terms ) > 100:
+					raise ValueError( 'At most 100 key terms are supported.' )
+				for term in terms:
+					throw_if( 'keyterm', term )
+					if not isinstance( term, str ) or len( term ) > 50:
+						raise ValueError( 'Each key term must be text of at most 50 characters.' )
+			if mime_type != '' and mime_type not in self.mime_options:
+				raise ValueError( 'Unsupported source media type.' )
 			self.transcript = ''
 			self.result = { }
 			self.words = [ ]
@@ -3402,11 +3437,10 @@ class Transcription( Grok ):
 			self.model = model
 			self.multichannel = multichannel
 			self.file_name = Path( self.audio_path ).name
-			
+			self.suffix = Path( self.file_name ).suffix.lower( )
 			if not self.mime_type:
-				self.mime_type = self.get_mime_type( self.audio_path )
-			
-
+				self.mime_type = self.media_types.get( self.suffix, '' )
+				throw_if( 'mime_type', self.mime_type )
 			self.params = [ ( 'model', self.model ), ( 'format', str( self.text_format ).lower( ) ),
 				( 'multichannel', str( self.multichannel ).lower( ) ) ]
 
@@ -3438,6 +3472,8 @@ class Transcription( Grok ):
 				self.result = { 'text': self.transcript, 'language': self.language,
 					'duration': self.duration, 'words': self.words, 'channels': self.channels, }
 			
+			if self.multichannel and not self.transcript and self.channels:
+				self.transcript = '\n'.join( channel[ 'text' ] for channel in self.channels if channel.get( 'text' ) )
 			throw_if( 'transcript', self.transcript )
 			return self.transcript
 		except Exception as e:
@@ -3492,6 +3528,7 @@ class Transcription( Grok ):
 		"""
 		return [ 'api_key', 'base_url', 'timeout', 'audio_path', 'filepath', 'file_name',
 			'mime_type', 'language', 'text_format', 'output_format', 'keyterm', 'response',
+			'model', 'suffix', 'multichannel', 'media_types',
 			'transcript', 'result', 'words', 'channels', 'duration', 'params', 'content_type',
 			'format_options', 'language_options', 'mime_options', 'get_mime_type', 'transcribe',
 			'get_result', 'get_words', 'get_channels', ]
@@ -3530,7 +3567,7 @@ class Collections( Grok ):
 		payload (Dict[str, Any]): JSON request body.
 		headers (Dict[str, str]): HTTP request headers.
 		team_id (str): Optional xAI team identifier.
-		limit (int): Maximum number of resources requested.
+		limit (int): Page size from 1 to 100.
 		order (str): Result ordering.
 		sort_by (str): Result sort field.
 		pagination_token (str): Pagination token.
@@ -3587,6 +3624,7 @@ class Collections( Grok ):
 	headers: Optional[ Dict[ str, str ] ]
 	team_id: Optional[ str ]
 	limit: Optional[ int ]
+	order: Optional[ str ]
 	sort_by: Optional[ str ]
 	pagination_token: Optional[ str ]
 	next_token: Optional[ str ]
@@ -3594,7 +3632,7 @@ class Collections( Grok ):
 	collections: Optional[ Dict[ str, str ] ]
 	documents: Optional[ Dict[ str, str ] ]
 	
-	def __init__( self, model: str = 'grok-4.3' ) -> None:
+	def __init__( self, model: str='grok-4.3' ) -> None:
 		"""Initialize instance.
 		
 		Purpose:
@@ -3643,6 +3681,11 @@ class Collections( Grok ):
 		self.pagination_token = ''
 		self.next_token = ''
 		self.filter = ''
+		self.collection_data = [ ]
+		self.results = [ ]
+		self.fields = { }
+		self.method = ''
+		self.resource_path = ''
 		self.collections = cfg.GROK_COLLECTIONS.copy( )
 		self.documents = cfg.GROK_DOCUMENTS.copy( )
 
@@ -3656,7 +3699,7 @@ class Collections( Grok ):
 		Returns:
 			List[str]: Supported Grok model identifiers.
 		"""
-		return cfg.GROK_TEXT_MODELS.copy( )
+		return [ model for model in cfg.GROK_TEXT_MODELS if model != 'grok-build-0.1' ]
 
 	@property
 	def order_options( self ) -> List[ str ]:
@@ -3680,7 +3723,7 @@ class Collections( Grok ):
 		Returns:
 			List[str]: Supported collection sort fields.
 		"""
-		return [ 'collection_name', 'created_at', 'documents_count', ]
+		return [ 'collection_name', 'created_at', 'documents_count' ]
 
 	@property
 	def document_sort_options( self ) -> List[ str ]:
@@ -3692,7 +3735,7 @@ class Collections( Grok ):
 		Returns:
 			List[str]: Supported document sort fields.
 		"""
-		return [ 'name', 'created_at', 'size_bytes', 'status', ]
+		return [ 'name', 'created_at', 'size_bytes', 'status' ]
 
 	def get_collection_id( self, store_id: str ) -> str:
 		"""Get provider collection identifier.
@@ -3708,12 +3751,16 @@ class Collections( Grok ):
 			str: Provider collection identifier.
 		
 		Raises:
-			Error: Re-raised after the exception is logged.
+			Error: Raised after logging a validation or provider failure.
 		"""
 		try:
 			throw_if( 'store_id', store_id )
+			if not isinstance( store_id, str ):
+				raise TypeError( 'store_id must be a collection label or identifier.' )
 			self.store_id = store_id
 			self.collection_id = self.collections.get( self.store_id, self.store_id )
+			if self.collection_id in ( '.', '..' ) or any( c.isspace( ) or c in '/\\?#%' for c in self.collection_id ):
+				raise ValueError( 'Expected a configured label or a single collection identifier.' )
 			return self.collection_id
 		except Exception as e:
 			exception = Error( e )
@@ -3737,10 +3784,12 @@ class Collections( Grok ):
 			str: Configured collection label or the original identifier.
 		
 		Raises:
-			Error: Re-raised after the exception is logged.
+			Error: Raised after logging a validation or provider failure.
 		"""
 		try:
 			throw_if( 'collection_id', collection_id )
+			if not isinstance( collection_id, str ):
+				raise TypeError( 'collection_id must be a string.' )
 			self.collection_id = collection_id
 			for label, identifier in self.collections.items( ):
 				if identifier == self.collection_id:
@@ -3765,7 +3814,7 @@ class Collections( Grok ):
 			Dict[str, str]: Management API request headers.
 		
 		Raises:
-			Error: Re-raised after the exception is logged.
+			Error: Raised after logging a validation or provider failure.
 		"""
 		try:
 			self.headers = { 'Authorization': (f'Bearer {self.management_key}'),
@@ -3779,9 +3828,7 @@ class Collections( Grok ):
 			Logger( ).write( exception )
 			raise exception
 
-	def execute_management_request( self, method: str, path: str,
-		params: Optional[ Dict[ str, Any ] ]=None,
-		payload: Optional[ Dict[ str, Any ] ]=None ) -> Any:
+	def execute_management_request( self, method: str, path: str, params: Optional[ Dict[ str, Any ] ]=None, payload: Optional[ Dict[ str, Any ] ]=None ) -> Any:
 		"""Execute Management API request.
 		
 		Purpose:
@@ -3789,7 +3836,7 @@ class Collections( Grok ):
 			JSON body when present.
 		
 		Args:
-			method (str): Required HTTP method.
+			method (str): GET, POST, PUT, PATCH or DELETE.
 			path (str): Required Management API resource path.
 			params (Optional[Dict[str, Any]]): Optional query-string parameters. Defaults to None.
 			payload (Optional[Dict[str, Any]]): Optional JSON request body. Defaults to None.
@@ -3798,15 +3845,28 @@ class Collections( Grok ):
 			Any: Decoded JSON response or an empty dictionary.
 		
 		Raises:
-			Error: Re-raised after the exception is logged.
+			Error: Raised after logging a validation or provider failure.
 		"""
 		try:
 			throw_if( 'method', method )
 			throw_if( 'path', path )
+			if method not in ( 'GET', 'POST', 'PUT', 'PATCH', 'DELETE' ):
+				raise ValueError( 'Unsupported collection management method.' )
+			if not isinstance( path, str ) or ( path != '/collections' and not path.startswith( '/collections/' ) ):
+				raise ValueError( 'Expected a collection management path.' )
+			if any( part in ( '', '.', '..' ) for part in path[ 1: ].split( '/' ) ) or any( c in path for c in '\\?#%' ):
+				raise ValueError( 'Invalid collection management path.' )
+			if params is not None and not isinstance( params, dict ):
+				raise TypeError( 'params must be a dictionary.' )
+			if payload is not None and not isinstance( payload, dict ):
+				raise TypeError( 'payload must be a dictionary.' )
 			self.method = method
 			self.resource_path = path
 			self.params = params if params is not None else { }
 			self.payload = payload if payload is not None else { }
+			team_id = self.params.get( 'team_id', '' )
+			if not isinstance( team_id, str ) or any( c.isspace( ) for c in team_id ):
+				raise ValueError( 'team_id must be a string without whitespace.' )
 			self.headers = self.build_management_headers( )
 			self.response = requests.request( method=self.method,
 				url=(f'{self.management_base_url.rstrip( "/" )}/'
@@ -3821,6 +3881,8 @@ class Collections( Grok ):
 			
 			self.result = self.response.json( )
 			return self.result
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -3842,11 +3904,14 @@ class Collections( Grok ):
 			Dict[str, Any]: Application-facing collection metadata.
 		
 		Raises:
-			Error: Re-raised after the exception is logged.
+			Error: Raised after logging a validation or provider failure.
 		"""
 		try:
 			throw_if( 'collection', collection )
+			if not isinstance( collection, dict ):
+				raise TypeError( 'Expected a collection record.' )
 			collection_id = collection.get( 'collection_id', collection.get( 'id', '' ) )
+			throw_if( 'collection_id', collection_id )
 			name = collection.get( 'collection_name', collection.get( 'name', '' ) )
 			return { 'id': collection_id, 'collection_id': collection_id,
 				'name': name, 'collection_name': name,
@@ -3881,10 +3946,12 @@ class Collections( Grok ):
 			List[Dict[str, Any]]: Application-facing collection metadata records.
 		
 		Raises:
-			Error: Re-raised after the exception is logged.
+			Error: Raised after logging a validation or provider failure.
 		"""
 		try:
 			throw_if( 'payload', payload )
+			if not isinstance( payload, dict ) or not isinstance( payload.get( 'collections' ), list ):
+				raise ValueError( 'Expected a collection list response.' )
 			self.payload = payload
 			self.next_token = self.payload.get( 'pagination_token' ) or ''
 			self.collection_data = self.payload.get( 'collections', [ ], ) or [ ]
@@ -3897,6 +3964,8 @@ class Collections( Grok ):
 					self.collections[ label ] = item[ 'id' ]
 			
 			return self.results
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -3909,17 +3978,17 @@ class Collections( Grok ):
 		"""Get collection-search output.
 		
 		Purpose:
-			Extracts textual content or semantic-search matches from a required xAI collection
-			search response.
+			Extracts the text of a collection-grounded chat response. Direct retrieval returns
+			the SDK search response through retrieve_matches.
 		
 		Args:
 			response (Any): Required xAI collection-search response.
 		
 		Returns:
-			Any: Search text, semantic matches, according to the selected response format.
+			str: Generated answer from the native chat response.
 		
 		Raises:
-			Error: Re-raised after the exception is logged.
+			Error: Raised after logging a validation or provider failure.
 		"""
 		try:
 			throw_if( 'response', response )
@@ -3948,10 +4017,12 @@ class Collections( Grok ):
 			Dict[str, Any]: Created collection metadata.
 		
 		Raises:
-			Error: Re-raised after the exception is logged.
+			Error: Raised after logging a validation or provider failure.
 		"""
 		try:
 			throw_if( 'name', name )
+			if not isinstance( name, str ) or not isinstance( description, str ):
+				raise TypeError( 'Collection name and description must be text.' )
 			self.name = name
 			self.description = description
 			self.payload = { 'collection_name': self.name, }
@@ -3966,10 +4037,9 @@ class Collections( Grok ):
 				self.collections[ self.name ] = self.collection_id
 			
 			return self.result
+		except Error:
+			raise
 		except Exception as e:
-			if isinstance( e, Error ):
-				raise
-
 			exception = Error( e )
 			exception.module = 'grok'
 			exception.cause = 'Collections'
@@ -3977,8 +4047,7 @@ class Collections( Grok ):
 			Logger( ).write( exception )
 			raise exception
 
-	def list( self, limit: int=100, order: str='desc', sort_by: str='collection_name',
-		pagination_token: str='', filter: str='', team_id: str='' ) -> List[ Dict[ str, Any ] ]:
+	def list( self, limit: int=100, order: str='desc', sort_by: str='collection_name', pagination_token: str='', filter: str='', team_id: str='' ) -> List[ Dict[ str, Any ] ]:
 		"""List collections.
 		
 		Purpose:
@@ -3988,18 +4057,26 @@ class Collections( Grok ):
 		Args:
 			limit (int): Maximum number of collections requested. Defaults to 100.
 			order (str): Result ordering. Defaults to 'desc'.
-			sort_by (str): Collection sort field. Defaults to 'collection_name'.
+			sort_by (str): Field from collection_sort_options. Defaults to 'collection_name'.
 			pagination_token (str): Optional pagination token. Defaults to ''.
-			filter (str): Optional provider filter expression. Defaults to ''.
+			filter (str): Optional collection metadata filter. Defaults to ''.
 			team_id (str): Optional team identifier. Defaults to ''.
 		
 		Returns:
 			List[Dict[str, Any]]: Application-facing collection metadata records.
 		
 		Raises:
-			Error: Re-raised after the exception is logged.
+			Error: Raised after logging a validation or provider failure.
 		"""
 		try:
+			if type( limit ) is not int or not 1 <= limit <= 100:
+				raise ValueError( 'limit must be an integer from 1 to 100.' )
+			if order not in self.order_options or sort_by not in self.collection_sort_options:
+				raise ValueError( 'Unsupported sort field or order.' )
+			if not isinstance( pagination_token, str ) or any( c.isspace( ) for c in pagination_token ):
+				raise ValueError( 'pagination_token must be a string without whitespace.' )
+			if not isinstance( filter, str ):
+				raise TypeError( 'filter must be text.' )
 			self.limit = limit
 			self.order = order
 			self.sort_by = sort_by
@@ -4014,12 +4091,14 @@ class Collections( Grok ):
 			if self.filter:
 				self.params[ 'filter' ] = self.filter
 			
-			if self.team_id:
+			if self.team_id != '':
 				self.params[ 'team_id' ] = self.team_id
 			
 			self.result = self.execute_management_request( 'GET', '/collections',
 				params=self.params, )
 			return self.normalize_collection_list( self.result )
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -4042,21 +4121,21 @@ class Collections( Grok ):
 			Dict[str, Any]: Application-facing collection metadata.
 		
 		Raises:
-			Error: Re-raised after the exception is logged.
+			Error: Raised after logging a validation or provider failure.
 		"""
 		try:
-			throw_if( 'store_id', store_id )
-			self.store_id = store_id
+			self.get_collection_id( store_id )
 			self.team_id = team_id
-			self.collection_id = self.collections.get( self.store_id, self.store_id )
 			self.params = { }
 			
-			if self.team_id:
+			if self.team_id != '':
 				self.params[ 'team_id' ] = self.team_id
 			
 			self.result = self.execute_management_request( 'GET',
 				f'/collections/{self.collection_id}', params=self.params, )
 			return self.normalize_collection( self.result )
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -4080,14 +4159,16 @@ class Collections( Grok ):
 			Dict[str, Any]: Updated collection metadata.
 		
 		Raises:
-			Error: Re-raised after the exception is logged.
+			Error: Raised after logging a validation or provider failure.
 		"""
 		try:
-			throw_if( 'store_id', store_id )
-			self.store_id = store_id
+			self.get_collection_id( store_id )
+			if not isinstance( name, str ) or not isinstance( description, str ):
+				raise TypeError( 'Collection name and description must be text.' )
+			if name:
+				throw_if( 'name', name )
 			self.name = name
 			self.description = description
-			self.collection_id = self.collections.get( self.store_id, self.store_id )
 			self.payload = { }
 			if self.name:
 				self.payload[ 'collection_name' ] = self.name
@@ -4100,9 +4181,14 @@ class Collections( Grok ):
 				f'/collections/{self.collection_id}', payload=self.payload, )
 			self.result = self.normalize_collection( self.result )
 			if self.name:
+				for label, identifier in list( self.collections.items( ) ):
+					if identifier == self.collection_id and label != self.name:
+						del self.collections[ label ]
 				self.collections[ self.name ] = self.collection_id
 			
 			return self.result
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -4125,15 +4211,13 @@ class Collections( Grok ):
 			bool: True when the deletion request completes.
 		
 		Raises:
-			Error: Re-raised after the exception is logged.
+			Error: Raised after logging a validation or provider failure.
 		"""
 		try:
-			throw_if( 'store_id', store_id )
-			self.store_id = store_id
+			self.get_collection_id( store_id )
 			self.team_id = team_id
-			self.collection_id = self.collections.get( self.store_id, self.store_id )
 			self.params = { }
-			if self.team_id:
+			if self.team_id != '':
 				self.params[ 'team_id' ] = self.team_id
 			
 			self.execute_management_request( 'DELETE', f'/collections/{self.collection_id}',
@@ -4144,6 +4228,8 @@ class Collections( Grok ):
 					del self.collections[ label ]
 			
 			return True
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -4152,8 +4238,7 @@ class Collections( Grok ):
 			Logger( ).write( exception )
 			raise exception
 
-	def add_document( self, store_id: str, file_id: str,
-		fields: Optional[ Dict[ str, Any ] ]=None ) -> Any:
+	def add_document( self, store_id: str, file_id: str, fields: Optional[ Dict[ str, Any ] ]=None ) -> Any:
 		"""Add a document to a collection.
 		
 		Purpose:
@@ -4169,15 +4254,17 @@ class Collections( Grok ):
 			Any: Provider document-addition result.
 		
 		Raises:
-			Error: Re-raised after the exception is logged.
+			Error: Raised after logging a validation or provider failure.
 		"""
 		try:
-			throw_if( 'store_id', store_id )
+			self.get_collection_id( store_id )
 			throw_if( 'file_id', file_id )
-			self.store_id = store_id
+			if not isinstance( file_id, str ) or file_id in ( '.', '..' ) or any( c.isspace( ) or c in '/\\?#%' for c in file_id ):
+				raise ValueError( 'Expected a single file identifier.' )
 			self.file_id = file_id
+			if fields is not None and not isinstance( fields, dict ):
+				raise TypeError( 'fields must be a dictionary.' )
 			self.fields = fields if fields is not None else { }
-			self.collection_id = self.collections.get( self.store_id, self.store_id )
 			self.payload = { }
 			if self.fields:
 				self.payload[ 'fields' ] = self.fields
@@ -4186,6 +4273,8 @@ class Collections( Grok ):
 				(f'/collections/{self.collection_id}/'
 				 f'documents/{self.file_id}'), payload=self.payload, )
 			return self.result
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -4194,8 +4283,7 @@ class Collections( Grok ):
 			Logger( ).write( exception )
 			raise exception
 
-	def list_documents( self, store_id: str, limit: int=100, order: str='desc', sort_by: str='name',
-		pagination_token: str='', filter: str='', team_id: str='' )  ->  List[ Dict[ str, Any ] ]:
+	def list_documents( self, store_id: str, limit: int=100, order: str='desc', sort_by: str='name', pagination_token: str='', filter: str='', team_id: str='' ) -> List[ Dict[ str, Any ] ]:
 		"""List collection documents.
 		
 		Purpose:
@@ -4206,7 +4294,7 @@ class Collections( Grok ):
 			store_id (str): Required collection identifier or configured label.
 			limit (int): Maximum number of documents requested. Defaults to 100.
 			order (str): Result ordering. Defaults to 'desc'.
-			sort_by (str): Document sort field. Defaults to 'name'.
+			sort_by (str): Field from document_sort_options. Defaults to 'name'.
 			pagination_token (str): Optional pagination token. Defaults to ''.
 			filter (str): Optional document filter expression. Defaults to ''.
 			team_id (str): Optional team identifier. Defaults to ''.
@@ -4215,18 +4303,24 @@ class Collections( Grok ):
 			List[Dict[str, Any]]: Collection document metadata.
 		
 		Raises:
-			Error: Re-raised after the exception is logged.
+			Error: Raised after logging a validation or provider failure.
 		"""
 		try:
-			throw_if( 'store_id', store_id )
-			self.store_id = store_id
+			self.get_collection_id( store_id )
+			if type( limit ) is not int or not 1 <= limit <= 100:
+				raise ValueError( 'limit must be an integer from 1 to 100.' )
+			if order not in self.order_options or sort_by not in self.document_sort_options:
+				raise ValueError( 'Unsupported sort field or order.' )
+			if not isinstance( pagination_token, str ) or any( c.isspace( ) for c in pagination_token ):
+				raise ValueError( 'pagination_token must be a string without whitespace.' )
+			if not isinstance( filter, str ):
+				raise TypeError( 'filter must be text.' )
 			self.limit = limit
 			self.order = order
 			self.sort_by = sort_by
 			self.pagination_token = pagination_token
 			self.filter = filter
 			self.team_id = team_id
-			self.collection_id = self.collections.get( self.store_id, self.store_id )
 			self.params = { 'limit': self.limit, 'order': self.order, 'sort_by': self.sort_by, }
 			
 			if self.pagination_token:
@@ -4235,7 +4329,7 @@ class Collections( Grok ):
 			if self.filter:
 				self.params[ 'filter' ] = self.filter
 			
-			if self.team_id:
+			if self.team_id != '':
 				self.params[ 'team_id' ] = self.team_id
 			
 			self.result = self.execute_management_request( 'GET',
@@ -4243,6 +4337,8 @@ class Collections( Grok ):
 				 f'documents'), params=self.params, )
 			self.next_token = self.result.get( 'pagination_token' ) or ''
 			return self.result.get( 'documents', [ ], ) or [ ]
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -4266,24 +4362,26 @@ class Collections( Grok ):
 			Dict[str, Any]: Collection document metadata.
 		
 		Raises:
-			Error: Re-raised after the exception is logged.
+			Error: Raised after logging a validation or provider failure.
 		"""
 		try:
-			throw_if( 'store_id', store_id )
+			self.get_collection_id( store_id )
 			throw_if( 'file_id', file_id )
-			self.store_id = store_id
+			if not isinstance( file_id, str ) or file_id in ( '.', '..' ) or any( c.isspace( ) or c in '/\\?#%' for c in file_id ):
+				raise ValueError( 'Expected a single file identifier.' )
 			self.file_id = file_id
 			self.team_id = team_id
-			self.collection_id = self.collections.get( self.store_id, self.store_id )
 			self.params = { }
 			
-			if self.team_id:
+			if self.team_id != '':
 				self.params[ 'team_id' ] = self.team_id
 			
 			self.result = self.execute_management_request( 'GET',
 				(f'/collections/{self.collection_id}/'
 				 f'documents/{self.file_id}'), params=self.params, )
 			return self.result
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -4307,24 +4405,26 @@ class Collections( Grok ):
 			Any: Provider regeneration result.
 		
 		Raises:
-			Error: Re-raised after the exception is logged.
+			Error: Raised after logging a validation or provider failure.
 		"""
 		try:
-			throw_if( 'store_id', store_id )
+			self.get_collection_id( store_id )
 			throw_if( 'file_id', file_id )
-			self.store_id = store_id
+			if not isinstance( file_id, str ) or file_id in ( '.', '..' ) or any( c.isspace( ) or c in '/\\?#%' for c in file_id ):
+				raise ValueError( 'Expected a single file identifier.' )
 			self.file_id = file_id
 			self.team_id = team_id
-			self.collection_id = self.collections.get( self.store_id, self.store_id )
 			self.params = { }
 			
-			if self.team_id:
+			if self.team_id != '':
 				self.params[ 'team_id' ] = self.team_id
 			
 			self.result = self.execute_management_request( 'PATCH',
 				(f'/collections/{self.collection_id}/'
 				 f'documents/{self.file_id}'), params=self.params, )
 			return self.result
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -4349,24 +4449,26 @@ class Collections( Grok ):
 			bool: True when the removal request completes.
 		
 		Raises:
-			Error: Re-raised after the exception is logged.
+			Error: Raised after logging a validation or provider failure.
 		"""
 		try:
-			throw_if( 'store_id', store_id )
+			self.get_collection_id( store_id )
 			throw_if( 'file_id', file_id )
-			self.store_id = store_id
+			if not isinstance( file_id, str ) or file_id in ( '.', '..' ) or any( c.isspace( ) or c in '/\\?#%' for c in file_id ):
+				raise ValueError( 'Expected a single file identifier.' )
 			self.file_id = file_id
 			self.team_id = team_id
-			self.collection_id = self.collections.get( self.store_id, self.store_id )
 			self.params = { }
 			
-			if self.team_id:
+			if self.team_id != '':
 				self.params[ 'team_id' ] = self.team_id
 			
 			self.execute_management_request( 'DELETE', (f'/collections/{self.collection_id}/'
 			                                            f'documents/{self.file_id}'),
 				params=self.params, )
 			return True
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -4390,24 +4492,30 @@ class Collections( Grok ):
 			List[Dict[str, Any]]: Requested collection document metadata.
 		
 		Raises:
-			Error: Re-raised after the exception is logged.
+			Error: Raised after logging a validation or provider failure.
 		"""
 		try:
-			throw_if( 'store_id', store_id )
+			self.get_collection_id( store_id )
 			throw_if( 'file_ids', file_ids )
-			self.store_id = store_id
+			if not isinstance( file_ids, list ):
+				raise TypeError( 'file_ids must be a list.' )
+			for identifier in file_ids:
+				throw_if( 'file_id', identifier )
+				if not isinstance( identifier, str ) or any( c.isspace( ) or c in '/\\?#%' for c in identifier ):
+					raise ValueError( 'Expected a list of file identifiers.' )
 			self.file_ids = file_ids
 			self.team_id = team_id
-			self.collection_id = self.collections.get( self.store_id, self.store_id )
 			self.params = { 'file_ids': self.file_ids, }
 			
-			if self.team_id:
+			if self.team_id != '':
 				self.params[ 'team_id' ] = self.team_id
 			
 			self.result = self.execute_management_request( 'GET',
 				(f'/collections/{self.collection_id}/'
 				 f'documents:batchGet'), params=self.params, )
 			return self.result.get( 'documents', [ ], ) or [ ]
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -4416,7 +4524,7 @@ class Collections( Grok ):
 			Logger( ).write( exception )
 			raise exception
 
-	def retrieve_matches( self, prompt: str, store_id: str, filter: str = '' ) -> Any:
+	def retrieve_matches( self, prompt: str, store_id: str, filter: str='' ) -> Any:
 		"""Retrieve matching collection documents.
 
 		Purpose:
@@ -4431,22 +4539,24 @@ class Collections( Grok ):
 			Any: Native collection-search response.
 
 		Raises:
-			Error: Re-raised after the exception is logged.
+			Error: Raised after logging a validation or provider failure.
 		"""
 		try:
 			throw_if( 'prompt', prompt )
-			throw_if( 'store_id', store_id )
+			self.get_collection_id( store_id )
 			if filter != '':
 				raise NotImplementedError( 'The xAI SDK does not support filtered collection searches.' )
+			if not isinstance( prompt, str ):
+				raise TypeError( 'prompt must be text.' )
 			self.prompt = prompt
-			self.store_id = store_id
-			self.collection_id = self.collections.get( self.store_id, self.store_id )
 			self.collection_ids = [ self.collection_id ]
 			self.filter = filter
 			self.client = Client( api_key=self.api_key, management_api_key=self.management_key, timeout=self.timeout )
 			self.request = { 'query': self.prompt, 'collection_ids': self.collection_ids }
 			self.response = self.client.collections.search( **self.request )
 			return self.response
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -4455,7 +4565,7 @@ class Collections( Grok ):
 			Logger( ).write( exception )
 			raise exception
 
-	def search( self, prompt: str, store_id: str, model: str, filter: str = '' ) -> str:
+	def search( self, prompt: str, store_id: str, model: str, filter: str='' ) -> str:
 		"""Search a collection.
 		
 		Purpose:
@@ -4465,25 +4575,27 @@ class Collections( Grok ):
 			prompt (str): Required semantic-search query.
 			store_id (str): Required collection identifier or configured label.
 			model (str): Required Grok model used for generation.
-			filter (str): Compatibility argument; nonempty filters are unsupported for grounded generation. Defaults to ''.
+			filter (str): Compatibility argument. Nonempty filters are unsupported for grounded generation. Defaults to ''.
 		
 		Returns:
 			str: Generated grounded response.
 		
 		Raises:
-			Error: Re-raised after the exception is logged.
+			Error: Raised after logging a validation or provider failure.
 		"""
 		try:
 			throw_if( 'prompt', prompt )
-			throw_if( 'store_id', store_id )
+			self.get_collection_id( store_id )
 			throw_if( 'model', model )
 			if filter != '':
 				raise NotImplementedError( 'The xAI SDK does not support filtered collection searches.' )
+			if not isinstance( prompt, str ):
+				raise TypeError( 'prompt must be text.' )
 			self.prompt = prompt
-			self.store_id = store_id
+			if model not in self.model_options:
+				raise ValueError( 'Select a configured Grok text model for collection search.' )
 			self.model = model
 			self.filter = filter
-			self.collection_id = self.collections.get( self.store_id, self.store_id )
 			self.collection_ids = [ self.collection_id, ]
 			self.client = Client( api_key=self.api_key, management_api_key=self.management_key, timeout=self.timeout )
 			self.tool_settings = { 'collection_ids': self.collection_ids }
@@ -4491,6 +4603,8 @@ class Collections( Grok ):
 			self.chat.append( user( self.prompt ) )
 			self.response = self.chat.sample( )
 			return self.get_text_output( self.response )
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -4510,13 +4624,13 @@ class Collections( Grok ):
 			prompt (str): Required semantic-search query.
 			store_ids (List[str]): Required collection identifiers or configured labels.
 			model (str): Required Grok model used for generation.
-			filter (str): Compatibility argument; nonempty filters are unsupported for grounded generation. Defaults to ''.
+			filter (str): Compatibility argument. Nonempty filters are unsupported for grounded generation. Defaults to ''.
 		
 		Returns:
 			str: Generated grounded response.
 		
 		Raises:
-			Error: Re-raised after the exception is logged.
+			Error: Raised after logging a validation or provider failure.
 		"""
 		try:
 			throw_if( 'prompt', prompt )
@@ -4524,17 +4638,25 @@ class Collections( Grok ):
 			throw_if( 'model', model )
 			if filter != '':
 				raise NotImplementedError( 'The xAI SDK does not support filtered collection searches.' )
+			if not isinstance( prompt, str ):
+				raise TypeError( 'prompt must be text.' )
 			self.prompt = prompt
 			self.store_ids = store_ids
+			if model not in self.model_options:
+				raise ValueError( 'Select a configured Grok text model for collection search.' )
 			self.model = model
 			self.filter = filter
-			self.collection_ids = [ self.collections.get( item, item ) for item in self.store_ids ]
+			if not isinstance( self.store_ids, list ):
+				raise TypeError( 'store_ids must be a list of collection identifiers or labels.' )
+			self.collection_ids = [ self.get_collection_id( item ) for item in self.store_ids ]
 			self.client = Client( api_key=self.api_key, management_api_key=self.management_key, timeout=self.timeout )
 			self.tool_settings = { 'collection_ids': self.collection_ids }
 			self.chat = self.client.chat.create( model=self.model, tools=[ collections_search( **self.tool_settings ) ] )
 			self.chat.append( user( self.prompt ) )
 			self.response = self.chat.sample( )
 			return self.get_text_output( self.response )
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -4555,7 +4677,8 @@ class Collections( Grok ):
 		return [ 'api_key', 'management_key', 'base_url', 'management_base_url', 'timeout',
 			'client', 'model', 'prompt', 'response_format', 'number', 'content', 'name',
 			'description', 'file_path', 'file_name', 'file_id', 'file_ids', 'store_id',
-			'store_ids',
+			'store_ids', 'chat', 'collection_data', 'fields', 'method', 'resource_path',
+			'results', 'output_text', 'tool_settings',
 			'collection_id', 'collection_ids', 'request', 'response', 'result', 'params',
 			'payload',
 			'headers', 'team_id', 'limit', 'order', 'sort_by', 'pagination_token', 'next_token',
