@@ -1409,7 +1409,8 @@ class Images( Grok ):
 			Logger( ).write( exception )
 			raise exception
 
-	def generate( self, prompt: str, model: str, number: int=1, aspect_ratio: str='auto', resolution: str='auto', quality: str='auto', response_format: str='url' ) -> Any:
+	def generate( self, prompt: str, model: str, number: int=1, aspect_ratio: str='auto',
+		resolution: str='auto', quality: str='auto', response_format: str='url' ) -> Any:
 		"""Generate images.
 		
 		Purpose:
@@ -1507,7 +1508,9 @@ class Images( Grok ):
 			Logger( ).write( exception )
 			raise exception
 
-	def edit( self, prompt: str, model: str, path: str='', image_url: str='', aspect_ratio: str='auto', number: int=1, resolution: str='auto', quality: str='auto', response_format: str='url' ) -> Any:
+	def edit( self, prompt: str, model: str, path: str='', image_url: str='',
+		aspect_ratio: str='auto', number: int=1, resolution: str='auto',
+		quality: str='auto', response_format: str='url' ) -> Any:
 		"""Edit an image.
 		
 		Purpose:
@@ -4277,7 +4280,8 @@ class Collections( Grok ):
 			Logger( ).write( exception )
 			raise exception
 
-	def add_document( self, store_id: str, file_id: str, fields: Optional[ Dict[ str, Any ] ]=None ) -> Any:
+	def add_document( self, store_id: str, file_id: str,
+		fields: Optional[ Dict[ str, Any ] ]=None ) -> Any:
 		"""Add a document to a collection.
 		
 		Purpose:
@@ -4517,7 +4521,8 @@ class Collections( Grok ):
 			Logger( ).write( exception )
 			raise exception
 
-	def batch_get_documents( self, store_id: str, file_ids: List[ str ], team_id: str='' ) -> List[ Dict[ str, Any ] ]:
+	def batch_get_documents( self, store_id: str, file_ids: List[ str ],
+		team_id: str='' ) -> List[ Dict[ str, Any ] ]:
 		"""Retrieve document metadata in a batch.
 		
 		Purpose:
