@@ -1547,9 +1547,9 @@ def route_document_query( prompt: str ) -> str:
 		
 		answer = docqna.generate_text( model=model, prompt=user_input,
 			temperature=float( st.session_state.get( 'docqna_temperature', 0.0 ) ),
-			top_p=float( st.session_state.get( 'docqna_top_percent', 0.95 ) ),
-			frequency=float( st.session_state.get( 'docqna_frequency_penalty', 0.0 ) ),
-			presence=float( st.session_state.get( 'docqna_presence_penalty', 0.0 ) ),
+			top_p=st.session_state.get( 'docqna_top_percent' ) or None,
+			frequency=0.0,
+			presence=0.0,
 			max_tokens=int( st.session_state.get( 'docqna_max_tokens', 4096 ) ) or 4096,
 			store=bool( st.session_state.get( 'docqna_store', False ) ), stream=False,
 			instruct=st.session_state.get( 'docqna_system_instructions', '' ),
@@ -4716,7 +4716,7 @@ if mode == 'Text':
 			'frequency': 0.0,
 			'presence': 0.0,
 			'max_tokens': int( st.session_state.get( 'text_max_tokens', 0, ) ),
-			'stops': parse_comma_list( st.session_state.get( 'text_stops_input', '', ) ),
+			'stops': ( [ ] if ( st.session_state.get( 'text_model' ) in cfg.GROK_REASONING_EFFORTS or st.session_state.get( 'text_model' ) == 'grok-4.20-0309-reasoning' ) and st.session_state.get( 'text_reasoning' ) != 'none' else parse_comma_list( st.session_state.get( 'text_stops_input', '', ) ) ),
 			'store': bool( st.session_state.get( 'text_store', False, ) ),
 			'stream': bool( st.session_state.get( 'text_stream', False, ) ),
 			'instruct': str( st.session_state.get( 'text_system_instructions', '', ) or '' ),
@@ -5120,7 +5120,7 @@ if mode == 'Text':
 				# ---------- Stop Sequences ------------
 				st.text_input( label='Stop Sequences', key='text_stops_input',
 					help=cfg.STOP_SEQUENCE, width='stretch', placeholder='END,STOP,DONE',
-					disabled=False, )
+					disabled=( st.session_state.get( 'text_model' ) in cfg.GROK_REASONING_EFFORTS or st.session_state.get( 'text_model' ) == 'grok-4.20-0309-reasoning' ) and st.session_state.get( 'text_reasoning' ) != 'none', )
 				
 				st.button( label='Reset', key='text_response_reset', width='stretch',
 					on_click=reset_text_response_settings, icon='🔄', )
@@ -7968,8 +7968,8 @@ elif mode == 'Document Q&A':
 			instructions = str( st.session_state.get( 'docqna_system_instructions', '', ) or '' )
 			temperature = float( st.session_state.get( 'docqna_temperature', 0.0, ) or 0.0 )
 			top_p = st.session_state.get( 'docqna_top_percent' ) or None
-			frequency = float( st.session_state.get( 'docqna_frequency_penalty', 0.0, ) or 0.0 )
-			presence = float( st.session_state.get( 'docqna_presence_penalty', 0.0, ) or 0.0 )
+			frequency = 0.0
+			presence = 0.0
 			max_tokens = int( st.session_state.get( 'docqna_max_tokens', 0, ) or 0 )
 			stream = bool( st.session_state.get( 'docqna_stream', False, ) )
 			store = bool( st.session_state.get( 'docqna_store', False, ) )
@@ -8030,7 +8030,7 @@ elif mode == 'Document Q&A':
 	
 	model_options = get_docqna_options( docqna, 'model_options', [ ], )
 	include_options = get_docqna_options( docqna, 'include_options', [ ], )
-	reasoning_options = get_docqna_options( docqna, 'reasoning_options', [ ], )
+	reasoning_options = list( cfg.GROK_REASONING_EFFORTS.get( st.session_state.get( 'docqna_model' ), ( ) ) )
 	choice_options = get_docqna_options( docqna, 'choice_options', [ ], )
 	format_options = get_docqna_options( docqna, 'format_options', [ ], )
 	tool_options = get_docqna_options( docqna, 'tool_options', [ ], )
@@ -8082,7 +8082,7 @@ elif mode == 'Document Q&A':
 					# ------------- Reasoning Options ----------
 					with llm_c3:
 						st.selectbox( label='Reasoning', options=reasoning_options,
-							key='docqna_reasoning', index=None, placeholder='Options',
+							key='docqna_reasoning', index=None, placeholder='Options', disabled=not reasoning_options,
 							help=('Optional reasoning level when supported by '
 							      'the active provider.'), )
 					
@@ -8113,7 +8113,7 @@ elif mode == 'Document Q&A':
 					with prm_c1:
 						st.slider( label='Top-P', min_value=0.0, max_value=1.0,
 							value=float( st.session_state.get( 'docqna_top_percent', 0.0, ) ),
-							step=0.01, help=cfg.TOP_P, key='docqna_top_percent', )
+							step=0.01, help='Zero uses the provider default.', key='docqna_top_percent', )
 					
 					# ------------- Temperature  ----------
 					with prm_c2:
