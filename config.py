@@ -235,11 +235,21 @@ GROK_MODES = [ 'Text',
                'Data Management',
                'Export' ]
 
-GROK_GENERATION = [ 'grok-imagine-image', 'grok-2-image-1212' ]
+GROK_GENERATION = [ 'grok-imagine-image', 'grok-imagine-image-2.0' ]
 
-GROK_ANALYSIS = [ 'grok-4.20', 'grok-4', 'grok-4-latest' ]
+GROK_ANALYSIS = [ 'grok-4.7', 'grok-4.6', 'grok-4.5', 'grok-4.3' ]
+GROK_TEXT_MODELS = [ 'grok-4.7', 'grok-4.6', 'grok-4.5', 'grok-4.3',
+	'grok-4.20-0309-reasoning', 'grok-4.20-0309-non-reasoning',
+	'grok-4.20-multi-agent-0309', 'grok-build-0.1', ]
+GROK_REASONING_EFFORTS = {
+	'grok-4.7': ( 'low', 'medium', 'high', 'xhigh' ),
+	'grok-4.6': ( 'low', 'medium', 'high', 'xhigh' ),
+	'grok-4.5': ( 'low', 'medium', 'high' ),
+	'grok-4.3': ( 'none', 'low', 'medium' ),
+	'grok-4.20-multi-agent-0309': ( 'low', 'medium', 'high', 'xhigh' ),
+}
 
-GROK_EDITING = [ 'grok-imagine-image' ]
+GROK_EDITING = GROK_GENERATION.copy( )
 
 GROK_COLLECTIONS = { 'DoD Regulations': 'collection_a7973fd2-a336-4ed0-a495-4ffa947041c6',
                      'Federal Financial Data': 'collection_e28cdcc2-a9e5-430a-bdf5-94fbaf44b6a4',
