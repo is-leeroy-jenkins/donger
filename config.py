@@ -1,6 +1,6 @@
 '''
   ******************************************************************************************
-      Assembly:                dongr
+      Assembly:                quazar
       Filename:                config.py
       Author:                  Terry D. Eppler
       Created:                 05-31-2024
@@ -183,7 +183,7 @@ def get_text( name: str, default: str ) -> str:
 XAI_BASE_URL = 'https://api.x.ai/v1'
 XAI_MANAGEMENT_BASE_URL = os.getenv( 'XAI_MANAGEMENT_BASE_URL' ) or 'https://management-api.x.ai/v1'
 GOLD_DIVIDER = "<div style='height:2px;align:left;background:#FFCC01;margin:30px 0px 30px 0px;'></div>"
-APP_TITLE = 'Donger'
+APP_TITLE = 'Quazar'
 APP_SUBTITLE = 'A multi-modal AI based on Grok'
 OPEN_TAG = re.compile( r'<([A-Za-z0-9_\-:.]+)>' )
 CLOSE_TAG = re.compile( r'</([A-Za-z0-9_\-:.]+)>' )
@@ -192,11 +192,11 @@ XML_BLOCK_PATTERN = re.compile( r'<(?P<tag>[a-zA-Z0-9_:-]+)>(?P<body>.*?)</\1>',
 DB_PATH = 'stores/sqlite/Data.db'
 AUDIO_TEST_FILE = r'stores/audio/conditions.mp3'
 ANALYST = '❓'
-DONGER = '🧠'
+QUAZAR = '🧠'
 PROVIDERS = { 'Grok': 'grok', }
 PROMPT_VERSION = '16'
 LOCAL_AUDIO_PATH = r'stores/audio/conditions.mp3'
-DONGER_LOGO = r'resources/images/dngr-logo.png'
+QUAZAR_LOGO = r'resources/images/dngr-logo.png'
 GROK = '𝕏'
 GROK_AVATAR = r'resources/images/dngr-avatar.png'
 OUTPUT_FILE_NAME = "donger.wav"
@@ -225,113 +225,52 @@ GOOGLEMAPS_API_KEY = os.getenv( 'GOOGLEMAPS_API_KEY' )
 
 GROK_LOGO = r'resources/images/dngr-logo.png'
 
-GROK_MODES = [ 'Text',
-               'Images',
-               'Audio',
-               'Document Q&A',
-               'Files',
-               'Collections',
-               'Prompt Engineering',
-               'Data Management',
-               'Export' ]
+GROK_MODES = [ 'Text', 'Images', 'Audio', 'Document Q&A', 'Files', 'Collections',
+	'Prompt Engineering', 'Data Management', 'Export' ]
 
 GROK_GENERATION = [ 'grok-imagine-image', 'grok-imagine-image-2.0' ]
 
 GROK_ANALYSIS = [ 'grok-4.7', 'grok-4.6', 'grok-4.5', 'grok-4.3' ]
-GROK_TEXT_MODELS = [ 'grok-4.7', 'grok-4.6', 'grok-4.5', 'grok-4.3',
-	'grok-4.20-0309-reasoning', 'grok-4.20-0309-non-reasoning',
-	'grok-4.20-multi-agent-0309', 'grok-build-0.1', ]
-GROK_REASONING_EFFORTS = {
-	'grok-4.7': ( 'low', 'medium', 'high', 'xhigh' ),
-	'grok-4.6': ( 'low', 'medium', 'high', 'xhigh' ),
-	'grok-4.5': ( 'low', 'medium', 'high' ),
-	'grok-4.3': ( 'none', 'low', 'medium' ),
-	'grok-4.20-multi-agent-0309': ( 'low', 'medium', 'high', 'xhigh' ),
-}
+
+GROK_TEXT_MODELS = [ 'grok-4.7', 'grok-4.6', 'grok-4.5', 'grok-4.3', 'grok-4.20-0309-reasoning',
+	'grok-4.20-0309-non-reasoning', 'grok-4.20-multi-agent-0309', 'grok-build-0.1', ]
+
+GROK_REASONING_EFFORTS = { 'grok-4.7': ('low', 'medium', 'high', 'xhigh'),
+	'grok-4.6': ('low', 'medium', 'high', 'xhigh'), 'grok-4.5': ('low', 'medium', 'high'),
+	'grok-4.3': ('none', 'low', 'medium'),
+	'grok-4.20-multi-agent-0309': ('low', 'medium', 'high', 'xhigh'), }
 
 GROK_EDITING = GROK_GENERATION.copy( )
 
 GROK_COLLECTIONS = { 'DoD Regulations': 'collection_a7973fd2-a336-4ed0-a495-4ffa947041c6',
-                     'Federal Financial Data': 'collection_e28cdcc2-a9e5-430a-bdf5-94fbaf44b6a4',
-                     'Army Techniques Publications': 'collection_bbcf0fe6-7568-4a76-bb2a-1ff100ecd585',
-                     'Army Style Guides': 'collection_fcf99d97-2512-42ed-bd18-d85bfb8e1cba',
-                     'Army Field Manuals': 'collection_6e334f5c-2557-42ef-9719-545f23049106',
-                     'DoD Data': 'collection_137a5ed3-2f20-4082-bf44-73df43a356a4',
-                     'DoD Regulations': 'collection_a7973fd2-a336-4ed0-a495-4ffa947041c6',
-                     'Federal Financial Regulations': 'collection_9195d847-03a1-443c-9240-294c64dd01e2',
-                     'Explanatory Statements': 'collection_41dc3374-24d0-4692-819c-59e3d7b11b93',
-                     'Public Laws': 'collection_c1d0b83e-2f59-4f10-9cf7-51392b490fee',
-                     'Governance': 'collection_a01f0ed0-37a9-4323-8691-9a9de9d7053a' }
-
-
+	'Federal Financial Data': 'collection_e28cdcc2-a9e5-430a-bdf5-94fbaf44b6a4',
+	'Army Techniques Publications': 'collection_bbcf0fe6-7568-4a76-bb2a-1ff100ecd585',
+	'Army Style Guides': 'collection_fcf99d97-2512-42ed-bd18-d85bfb8e1cba',
+	'Army Field Manuals': 'collection_6e334f5c-2557-42ef-9719-545f23049106',
+	'DoD Data': 'collection_137a5ed3-2f20-4082-bf44-73df43a356a4',
+	'DoD Regulations': 'collection_a7973fd2-a336-4ed0-a495-4ffa947041c6',
+	'Federal Financial Regulations': 'collection_9195d847-03a1-443c-9240-294c64dd01e2',
+	'Explanatory Statements': 'collection_41dc3374-24d0-4692-819c-59e3d7b11b93',
+	'Public Laws': 'collection_c1d0b83e-2f59-4f10-9cf7-51392b490fee',
+	'Governance': 'collection_a01f0ed0-37a9-4323-8691-9a9de9d7053a' }
 
 # ----------------- MAPS ---------------------------
 
-PROVIDER_CLASS_MAP = {
-		'Grok': {
-				'Text': 'Chat',
-				'Images': 'Images',
-				'Document Q&A': 'Files',
-				'Files': 'Files',
-				'Collections': 'Collections',
-		},
-}
+PROVIDER_CLASS_MAP = { 'Grok': { 'Text': 'Chat', 'Images': 'Images', 'Document Q&A': 'Files',
+	'Files': 'Files', 'Collections': 'Collections', }, }
 
 CLASS_MODE_MAP = {'Grok': GROK_MODES }
 
 LOGO_MAP = {'Grok': GROK_LOGO }
 
-TEXT_TYPES = [
-		'txt',
-		'md',
-		'csv',
-		'json',
-		'xml',
-		'html',
-		'htm',
-		'py',
-		'cs',
-		'cpp',
-		'c',
-		'h',
-		'hpp',
-		'java',
-		'js',
-		'ts',
-		'sql',
-		'yaml',
-		'yml',
-		'log',
-]
+TEXT_TYPES = [ 'txt', 'md', 'csv', 'json', 'xml', 'html', 'htm', 'py', 'cs', 'cpp', 'c', 'h', 'hpp',
+	'java', 'js', 'ts', 'sql', 'yaml', 'yml', 'log', ]
 
-DOCUMENT_TYPES = [
-		'pdf',
-		'txt',
-		'md',
-		'docx',
-		'json',
-		'csv',
-		'xlsx',
-		'xls',
-]
+DOCUMENT_TYPES = [ 'pdf', 'txt', 'md', 'docx', 'json', 'csv', 'xlsx', 'xls', ]
 
-IMAGE_TYPES = [
-		'png',
-		'jpg',
-		'jpeg',
-		'webp',
-]
+IMAGE_TYPES = [ 'png', 'jpg', 'jpeg', 'webp', ]
 
-AUDIO_TYPES = [
-		'mp3',
-		'mp4',
-		'mpeg',
-		'mpga',
-		'm4a',
-		'wav',
-		'webm',
-		'ogg',
-]
+AUDIO_TYPES = [ 'mp3', 'mp4', 'mpeg', 'mpga', 'm4a', 'wav', 'webm', 'ogg', ]
 
 # -------- DEFINITIONS -------------------
 TEMPERATURE = r'''Optional. A number between 0 and 2. Higher values like 0.8 will make the output

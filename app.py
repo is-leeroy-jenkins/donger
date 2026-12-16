@@ -4054,7 +4054,7 @@ with st.sidebar:
 	# ------------------------------------------------------------------
 	provider = 'Grok'
 	
-	logo_path = cfg.DONGR_LOGO
+	logo_path = cfg.QUAZAR_LOGO
 	if logo_path:
 		st.logo( logo_path, size='large' )
 	
