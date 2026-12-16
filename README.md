@@ -22,20 +22,20 @@
 
 ___
 
-[![Documentation](https://img.shields.io/badge/docs-GitHub%20Pages-0078FC?style=for-the-badge&logo=github)](https://is-leeroy-jenkins.github.io/donger/)
+[![Documentation](https://img.shields.io/badge/docs-GitHub%20Pages-0078FC?style=for-the-badge&logo=github)](https://is-leeroy-jenkins.github.io/quazar/)
 
 ## PyPI application
 
 ```powershell
-python -m pip install donger-py
-donger
+python -m pip install quazar-py
+quazar
 ```
 
 
 See [installation](resources/installation.md) and
 [PyPI publishing](resources/pypi-release.md).
 
-The Donger is a xAI Grok-powered, multimodal application written in Python for data, financial
+The quazar is a xAI Grok-powered, multimodal application written in Python for data, financial
 and policy analysis. It combines conversational ai and structured text
 generation, image and audio workflows, document-grounded question answering,
 file analysis and Collection management, prompt engineering, and SQLite-based data administration in one
@@ -49,7 +49,7 @@ analyst-oriented interface. Food is not included.
 
 ___
 
-![](https://github.com/is-leeroy-jenkins/Donger/blob/main/resources/Donger-demo.gif)
+![](https://github.com/is-leeroy-jenkins/quazar/blob/main/resources/Donger-demo.gif)
 
 
 
@@ -96,7 +96,7 @@ ___
 | 🏛️ **Data Management** | Import, profile, filter, visualize, export, index, alter, and query local SQLite data |
 
 ## Architechture
-![](https://github.com/is-leeroy-jenkins/donger/blob/main/resources/images/donger-architecture.png)
+![](https://github.com/is-leeroy-jenkins/quazar/blob/main/resources/images/donger-architecture.png)
 
 ___
 
@@ -141,7 +141,7 @@ fine-tuned model directly in the current source.
 ## 🔑 Configuration
 
 Obtain xAI credentials using the project’s [Grok API setup instructions](https://docs.x.ai/overview),
-then configure the environment as described in the [environment setup guide](https://github.com/is-leeroy-jenkins/donger/blob/main/docs/getting-started.md)) 
+then configure the environment as described in the [environment setup guide](https://github.com/is-leeroy-jenkins/quazar/blob/main/docs/getting-started.md)) 
 
 | Variable                  | Required                 | Purpose                                                                     |
 |---------------------------|--------------------------|-----------------------------------------------------------------------------|
@@ -249,7 +249,7 @@ Local prompt and data records persist in SQLite. Streamlit interaction state is 
 xAI-hosted files and Collections persist according to the xAI account and API lifecycle.
 
 ## API
-[](https://github.com/is-leeroy-jenkins/donger/blob/main/resources/images/donger-classmap.png)
+[](https://github.com/is-leeroy-jenkins/quazar/blob/main/resources/images/donger-classmap.png)
 ___
 
 ## 🖥 Core Runtime Requirements
@@ -319,4 +319,4 @@ use in official decisions, submissions, reports, or policy actions.
 
 ## 📝 License
 
-Donger is distributed under the [MIT License](https://github.com/is-leeroy-jenkins/Donger/blob/main/LICENSE).
+Donger is distributed under the [MIT License](https://github.com/is-leeroy-jenkins/quazar/blob/main/LICENSE).
