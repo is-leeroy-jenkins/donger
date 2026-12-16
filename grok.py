@@ -474,7 +474,7 @@ class Chat( Grok ):
 			exception.method = 'supports_reasoning_model( self, **args ) -> bool:'
 			Logger( ).write( exception )
 			raise exception
-
+	
 	def build_tools( self, tools: Optional[ List[ Any ] ]=None,
 		allowed_domains: Optional[ List[ str ] ]=None,
 		vector_store_ids: Optional[ List[ str ] ]=None ) -> List[ Any ]:
@@ -486,8 +486,10 @@ class Chat( Grok ):
 			an allowlist or an exclusion list. Collection search requires collection IDs.
 		
 		Args:
-			tools (Optional[List[Any]]): Tool names, settings dictionaries with a type or native Tool objects. Defaults to None.
-			allowed_domains (Optional[List[str]]): Up to five allowed Web Search domains, exclusive of exclusions. Defaults to None.
+			tools (Optional[List[Any]]): Tool names, settings dictionaries with a type or native
+				Tool objects. Defaults to None.
+			allowed_domains (Optional[List[str]]): Up to five allowed Web Search domains,
+				exclusive of exclusions. Defaults to None.
 			vector_store_ids (Optional[List[str]]): Collection identifiers used by Collections
 				Search. Defaults to None.
 		
@@ -518,43 +520,51 @@ class Chat( Grok ):
 					continue
 				else:
 					raise TypeError( 'Expected a tool name, settings dictionary or xAI Tool.' )
-
 				for name, value in self.tool_settings.items( ):
 					if name.startswith( 'enable_' ) and not isinstance( value, bool ):
 						raise TypeError( f'{name} must be a boolean.' )
-
 				if self.tool_name == 'web_search':
 					if self.allowed_domains:
-						if self.tool_settings.get( 'allowed_domains', self.allowed_domains ) != self.allowed_domains:
+						if self.tool_settings.get( 'allowed_domains',
+								self.allowed_domains ) != self.allowed_domains:
 							raise ValueError( 'Conflicting allowed_domains selections.' )
 						self.tool_settings.setdefault( 'allowed_domains', self.allowed_domains )
-					if self.tool_settings.get( 'allowed_domains' ) and self.tool_settings.get( 'excluded_domains' ):
-						raise ValueError( 'Web Search cannot combine allowed and excluded domains.' )
-					for name in ( 'allowed_domains', 'excluded_domains' ):
+					if self.tool_settings.get( 'allowed_domains' ) and self.tool_settings.get(
+							'excluded_domains' ):
+						raise ValueError(
+							'Web Search cannot combine allowed and excluded domains.' )
+					for name in ('allowed_domains', 'excluded_domains'):
 						domains = self.tool_settings.get( name )
 						if domains is not None:
 							if not isinstance( domains, list ) or len( domains ) > 5:
-								raise ValueError( f'{name} must be a list of at most five domains.' )
+								raise ValueError(
+									f'{name} must be a list of at most five domains.' )
 							for domain in domains:
 								throw_if( name, domain )
-								if not isinstance( domain, str ) or '/' in domain or any( c.isspace( ) for c in domain ):
-									raise ValueError( f'{name} requires domain names without URLs or paths.' )
+								if not isinstance( domain, str ) or '/' in domain or any(
+										c.isspace( ) for c in domain ):
+									raise ValueError(
+										f'{name} requires domain names without URLs or paths.' )
 					self.tool_objects.append( web_search( **self.tool_settings ) )
 				elif self.tool_name == 'x_search':
-					if self.tool_settings.get( 'allowed_x_handles' ) and self.tool_settings.get( 'excluded_x_handles' ):
+					if self.tool_settings.get( 'allowed_x_handles' ) and self.tool_settings.get(
+							'excluded_x_handles' ):
 						raise ValueError( 'X Search cannot combine allowed and excluded handles.' )
-					for name in ( 'allowed_x_handles', 'excluded_x_handles' ):
+					for name in ('allowed_x_handles', 'excluded_x_handles'):
 						handles = self.tool_settings.get( name )
 						if handles is not None:
 							if not isinstance( handles, list ) or len( handles ) > 20:
 								raise ValueError( f'{name} must be a list of at most 20 handles.' )
 							for handle in handles:
 								throw_if( name, handle )
-								if not isinstance( handle, str ) or '@' in handle or any( c.isspace( ) for c in handle ):
-									raise ValueError( f'{name} requires handles without @ or whitespace.' )
+								if not isinstance( handle, str ) or '@' in handle or any(
+										c.isspace( ) for c in handle ):
+									raise ValueError(
+										f'{name} requires handles without @ or whitespace.' )
 					start = self.tool_settings.get( 'from_date' )
 					end = self.tool_settings.get( 'to_date' )
-					if any( date is not None and not isinstance( date, datetime ) for date in ( start, end ) ):
+					if any( date is not None and not isinstance( date, datetime ) for date in
+					(start, end) ):
 						raise TypeError( 'X Search dates must be datetime values.' )
 					if start and end and start > end:
 						raise ValueError( 'from_date cannot follow to_date.' )
@@ -566,14 +576,15 @@ class Chat( Grok ):
 						raise TypeError( 'collection_ids must be a list.' )
 					for collection_id in ids:
 						throw_if( 'collection_id', collection_id )
-						if not isinstance( collection_id, str ) or any( c.isspace( ) for c in collection_id ):
-							raise ValueError( 'Collection identifiers must be strings without whitespace.' )
+						if not isinstance( collection_id, str ) or any(
+								c.isspace( ) for c in collection_id ):
+							raise ValueError(
+								'Collection identifiers must be strings without whitespace.' )
 					self.tool_objects.append( collections_search( **self.tool_settings ) )
 				elif self.tool_name == 'code_execution':
 					self.tool_objects.append( code_execution( **self.tool_settings ) )
 				else:
 					raise NotImplementedError( f'Unsupported tool: {self.tool_name}' )
-
 			return self.tool_objects
 		except Exception as e:
 			exception = Error( e )
@@ -681,33 +692,43 @@ class Chat( Grok ):
 				raise ValueError( 'model must be an identifier without whitespace.' )
 			if model == 'grok-build-0.1':
 				raise ValueError( 'grok-build-0.1 has been retired.' )
-			if temperature is not None and ( type( temperature ) not in ( int, float ) or not 0 <= temperature <= 2 ):
+			if temperature is not None and (
+					type( temperature ) not in (int, float) or not 0 <= temperature <= 2):
 				raise ValueError( 'temperature must be between 0 and 2.' )
-			if top_p is not None and ( type( top_p ) not in ( int, float ) or not 0 <= top_p <= 1 ):
-				raise ValueError( 'top_p must be between 0 and 1. Zero selects the provider default.' )
-			for penalty in ( frequency, presence ):
-				if type( penalty ) not in ( int, float ) or penalty != 0:
-					raise ValueError( 'Grok does not support frequency or presence penalties. Both must be zero.' )
-			if max_tokens is not None and ( type( max_tokens ) is not int or max_tokens < 0 ):
+			if top_p is not None and (type( top_p ) not in (int, float) or not 0 <= top_p <= 1):
+				raise ValueError(
+					'top_p must be between 0 and 1. Zero selects the provider default.' )
+			for penalty in (frequency, presence):
+				if type( penalty ) not in (int, float) or penalty != 0:
+					raise ValueError(
+						'Grok does not support frequency or presence penalties. Both must be '
+						'zero.' )
+			if max_tokens is not None and (type( max_tokens ) is not int or max_tokens < 0):
 				raise ValueError( 'max_tokens must be a nonnegative integer or None.' )
 			if type( max_tools ) is not int or max_tools < 0:
-				raise ValueError( 'max_tools must be a nonnegative integer counting agentic turns.' )
+				raise ValueError(
+					'max_tools must be a nonnegative integer counting agentic turns.' )
 			if not isinstance( store, bool ) or not isinstance( is_parallel, bool ):
 				raise TypeError( 'store and is_parallel must be booleans.' )
-			if previous_id is not None and ( not isinstance( previous_id, str ) or any( c.isspace( ) for c in previous_id ) ):
+			if previous_id is not None and (
+					not isinstance( previous_id, str ) or any( c.isspace( ) for c in previous_id
+			)):
 				raise ValueError( 'previous_id must be a string without whitespace.' )
-			if tool_choice not in ( None, '' ) and tool_choice not in self.choice_options:
+			if tool_choice not in (None, '') and tool_choice not in self.choice_options:
 				raise ValueError( f'Unsupported tool choice: {tool_choice}' )
-			if include is not None and ( not isinstance( include, list ) or any( item not in IncludeOptionMap for item in include ) ):
+			if include is not None and (not isinstance( include, list ) or any(
+					item not in IncludeOptionMap for item in include )):
 				raise ValueError( 'include must be a list of supported xAI response options.' )
 			self.model = model
-			if reasoning not in ( None, '' ) and reasoning not in self.reasoning_options:
+			if reasoning not in (None, '') and reasoning not in self.reasoning_options:
 				raise ValueError( f'{self.model} does not support reasoning effort {reasoning}.' )
 			if stops is not None and not isinstance( stops, list ):
 				raise TypeError( 'stops must be a list of strings.' )
 			if stops:
-				if self.model in ( 'grok-4.20-0309-reasoning', 'grok-4.20-reasoning' ) or ( self.reasoning_options and reasoning != 'none' ):
-					raise ValueError( 'Stop sequences are unavailable while reasoning is enabled.' )
+				if self.model in ('grok-4.20-0309-reasoning', 'grok-4.20-reasoning') or (
+						self.reasoning_options and reasoning != 'none'):
+					raise ValueError( 'Stop sequences are unavailable while reasoning is '
+					                  'enabled.' )
 				for stop in stops:
 					if not isinstance( stop, str ) or not stop:
 						raise ValueError( 'Each stop must be a nonempty string.' )
@@ -770,8 +791,6 @@ class Chat( Grok ):
 			self.client = Client( api_key=self.api_key, timeout=self.timeout, )
 			self.chat = self.client.chat.create( **self.chat_values )
 			return self.chat
-		except Error:
-			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -908,12 +927,10 @@ class Chat( Grok ):
 		"""
 		try:
 			throw_if( 'prompt', prompt )
-			if not isinstance( prompt, str ):
-				raise TypeError( 'prompt must be text.' )
 			if not isinstance( stream, bool ) or not isinstance( background, bool ):
 				raise TypeError( 'stream and background must be booleans.' )
 			if background:
-				raise NotImplementedError( 'generate_text returns foreground text and does not accept deferred requests.' )
+				raise NotImplementedError( 'generate_text does not accept deferred requests.' )
 			if instruct is not None and not isinstance( instruct, str ):
 				raise TypeError( 'instruct must be text or None.' )
 			if stream_handler is not None and not callable( stream_handler ):
@@ -946,7 +963,6 @@ class Chat( Grok ):
 				for response, chunk in self.chat.stream( ):
 					self.response = response
 					self.chunk_content = chunk.content
-					
 					if not self.chunk_content:
 						continue
 					self.parts.append( self.chunk_content )
@@ -964,8 +980,6 @@ class Chat( Grok ):
 			if not self.output_text:
 				return self.get_output_text( )
 			return self.output_text
-		except Error:
-			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -1364,8 +1378,6 @@ class Images( Grok ):
 			self.encoded_image = base64.b64encode( self.image_data ).decode( 'utf-8' )
 			self.image_url = f'data:{self.mime_type};base64,{self.encoded_image}'
 			return self.image_url
-		except Error:
-			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -1446,8 +1458,6 @@ class Images( Grok ):
 			self.quality = quality
 			self.response_format = response_format
 			return self.sample_images( )
-		except Error:
-			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -1498,8 +1508,6 @@ class Images( Grok ):
 			self.response_content = self.response.content
 			self.output_text = self.response_content or ''
 			return self.output_text
-		except Error:
-			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -1537,7 +1545,7 @@ class Images( Grok ):
 		try:
 			throw_if( 'prompt', prompt )
 			throw_if( 'model', model )
-			if not isinstance( path, ( str, Path ) ) or not isinstance( image_url, str ):
+			if not isinstance( path, (str, Path) ) or not isinstance( image_url, str ):
 				raise TypeError( 'Expected a local path or an image URL.' )
 			if bool( path ) == bool( image_url ):
 				raise ValueError( 'Provide exactly one of path or image_url.' )
@@ -1549,7 +1557,8 @@ class Images( Grok ):
 					throw_if( 'image_data', base64.b64decode( data, validate=True ) )
 				else:
 					address = urlsplit( image_url )
-					if address.scheme not in ( 'http', 'https' ) or not address.hostname or any( c.isspace( ) for c in image_url ):
+					if address.scheme not in ('http', 'https') or not address.hostname or any(
+							c.isspace( ) for c in image_url ):
 						raise ValueError( 'Expected a public HTTP or HTTPS image URL.' )
 			self.prompt = prompt
 			self.model = model
@@ -1564,8 +1573,6 @@ class Images( Grok ):
 			self.quality = quality
 			self.response_format = response_format
 			return self.sample_images( )
-		except Error:
-			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -1588,14 +1595,18 @@ class Images( Grok ):
 			Error: Raised after logging invalid image settings or a sampling failure.
 		"""
 		try:
-			if not isinstance( self.prompt, str ) or not self.prompt or self.model not in self.model_options:
+			if not isinstance( self.prompt,
+					str ) or not self.prompt or self.model not in self.model_options:
 				raise ValueError( 'Expected a text prompt and a configured Grok image model.' )
 			if type( self.number ) is not int or not 1 <= self.number <= 10:
 				raise ValueError( 'number must be an integer from 1 to 10.' )
-			if self.aspect_ratio not in self.aspect_options or self.resolution not in self.size_options:
+			if (self.aspect_ratio not in self.aspect_options or self.resolution not in
+					self.size_options):
 				raise ValueError( 'Unsupported image aspect ratio or resolution.' )
-			if self.quality not in self.quality_options or ( self.quality != 'auto' and self.model != 'grok-imagine-image-2.0' ):
-				raise ValueError( 'Only grok-imagine-image-2.0 supports explicit low or medium quality.' )
+			if self.quality not in self.quality_options or (
+					self.quality != 'auto' and self.model != 'grok-imagine-image-2.0'):
+				raise ValueError(
+					'Only grok-imagine-image-2.0 supports explicit low or medium quality.' )
 			if self.response_format not in self.format_options:
 				raise ValueError( 'response_format must be url or b64_json.' )
 			self.response = None
@@ -1619,11 +1630,8 @@ class Images( Grok ):
 				self.outputs = [ self.extract_image_output( item ) for item in self.response ]
 				self.output = self.outputs
 				return self.output
-
 			self.response = self.client.image.sample( **self.request )
 			return self.extract_image_output( self.response )
-		except Error:
-			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -1644,11 +1652,13 @@ class Images( Grok ):
 		return [ 'api_key', 'base_url', 'timeout', 'client', 'chat', 'model', 'prompt', 'number',
 			'aspect_ratio', 'image_path', 'image_url', 'file_path', 'detail', 'response', 'output',
 			'image_response', 'encoded_image', 'response_content', 'suffix', 'resolution', 'request',
-			'response_format', 'image_data', 'quality', 'outputs', 'output_text', 'mime_type', 'model_options', 'analysis_model_options',
+			'response_format', 'image_data', 'quality', 'outputs', 'output_text',
+			'mime_type', 'model_options', 'analysis_model_options',
 			'aspect_options', 'size_options', 'quality_options', 'style_options', 'format_options',
 			'mime_options', 'detail_options', 'modality_options', 'include_options',
 			'tool_options', 'choice_options', 'reasoning_options', 'get_mime_type',
-			'build_image_url', 'sample_images', 'extract_image_output', 'generate', 'analyze', 'edit', ]
+			'build_image_url', 'sample_images', 'extract_image_output',
+			'generate', 'analyze', 'edit', ]
 
 class Files( Grok ):
 	"""Provide xAI file-management and file-analysis workflows.
@@ -1950,7 +1960,7 @@ class Files( Grok ):
 			file_path (str): Required local file path, up to 512 MB.
 			file_name (str): Optional uploaded filename. Defaults to ''.
 			purpose (str): Compatibility purpose value stored with the file. Defaults to 'assistants'.
-			expires_after (int): Expiration in seconds from 3600 to 2592000. Zero keeps the file indefinitely. Defaults to 0.
+			expires_after (int): Expiration in seconds from 3600 to 2592000. Defaults to 0.
 		
 		Returns:
 			Dict[str, Any]: Uploaded file metadata.
@@ -1960,7 +1970,7 @@ class Files( Grok ):
 		"""
 		try:
 			throw_if( 'file_path', file_path )
-			if not isinstance( file_path, ( str, Path ) ) or not Path( file_path ).is_file( ):
+			if not isinstance( file_path, (str, Path) ) or not Path( file_path ).is_file( ):
 				raise ValueError( 'file_path must identify a local file.' )
 			if Path( file_path ).stat( ).st_size > 512 * 1024 * 1024:
 				raise ValueError( 'The upload exceeds the 512 MB file limit.' )
@@ -1968,7 +1978,8 @@ class Files( Grok ):
 				raise ValueError( 'file_name must be a single-line string.' )
 			if not isinstance( purpose, str ):
 				raise TypeError( 'purpose must be text.' )
-			if type( expires_after ) is not int or ( expires_after != 0 and not 3600 <= expires_after <= 2592000 ):
+			if type( expires_after ) is not int or (
+					expires_after != 0 and not 3600 <= expires_after <= 2592000):
 				raise ValueError( 'expires_after must be zero or 3600 to 2592000 seconds.' )
 			self.file_path = file_path
 			self.file_name = file_name or Path( self.file_path ).name
@@ -1989,8 +2000,6 @@ class Files( Grok ):
 			self.metadata = self.response.json( )
 			self.file_id = self.metadata[ 'id' ]
 			return self.normalize_metadata( self.metadata )
-		except Error:
-			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -1999,7 +2008,7 @@ class Files( Grok ):
 			Logger( ).write( exception )
 			raise exception
 
-	def list( self, limit: int=100, pagination_token: str='' ) -> List[ Dict[ str, Any ] ]:
+	def list( self, limit: int=100, page_token: str='' ) -> List[ Dict[ str, Any ] ]:
 		"""List files.
 		
 		Purpose:
@@ -2007,7 +2016,7 @@ class Files( Grok ):
 		
 		Args:
 			limit (int): Page size from 1 to 100 requested. Defaults to 100.
-			pagination_token (str): Optional pagination token. Defaults to ''.
+			page_token (str): Optional pagination token. Defaults to ''.
 		
 		Returns:
 			List[Dict[str, Any]]: Application-facing file metadata records.
@@ -2018,10 +2027,10 @@ class Files( Grok ):
 		try:
 			if type( limit ) is not int or not 1 <= limit <= 100:
 				raise ValueError( 'limit must be an integer from 1 to 100.' )
-			if not isinstance( pagination_token, str ) or any( c.isspace( ) for c in pagination_token ):
+			if not isinstance( page_token, str ) or any( c.isspace( ) for c in page_token ):
 				raise ValueError( 'pagination_token must be a string without whitespace.' )
 			self.limit = limit
-			self.pagination_token = pagination_token
+			self.pagination_token = page_token
 			self.headers = self.get_headers( )
 			self.params = { 'limit': self.limit, }
 			if self.pagination_token:
@@ -2036,8 +2045,6 @@ class Files( Grok ):
 			self.results = [ self.normalize_metadata( item ) for item in self.file_data ]
 			self.file_ids = [ item.get( 'id', '', ) for item in self.results if item.get( 'id', '', ) ]
 			return self.results
-		except Error:
-			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -2066,8 +2073,6 @@ class Files( Grok ):
 			self.limit = limit
 			self.pagination_token = pagination_token
 			return self.list( self.limit, self.pagination_token )
-		except Error:
-			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -2093,17 +2098,17 @@ class Files( Grok ):
 		"""
 		try:
 			throw_if( 'file_id', file_id )
-			if not isinstance( file_id, str ) or file_id in ( '.', '..' ) or any( c.isspace( ) or c in '/\\?#%' for c in file_id ):
+			if not isinstance( file_id, str ) or file_id in ('.', '..') or any(
+					c.isspace( ) or c in '/\\?#%' for c in file_id ):
 				raise ValueError( 'file_id must be a single file identifier.' )
 			self.file_id = file_id
 			self.headers = self.get_headers( )
-			self.response = requests.get( url=(f'{self.base_url.rstrip( "/" )}/files/{self.file_id}'),
-				headers=self.headers, timeout=self.timeout, )
+			self.response = requests.get(
+				url=(f'{self.base_url.rstrip( "/" )}/files/{self.file_id}'), headers=self.headers,
+				timeout=self.timeout, )
 			self.response.raise_for_status( )
 			self.metadata = self.response.json( )
 			return self.normalize_metadata( self.metadata )
-		except Error:
-			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -2129,17 +2134,17 @@ class Files( Grok ):
 		"""
 		try:
 			throw_if( 'file_id', file_id )
-			if not isinstance( file_id, str ) or file_id in ( '.', '..' ) or any( c.isspace( ) or c in '/\\?#%' for c in file_id ):
+			if not isinstance( file_id, str ) or file_id in ('.', '..') or any(
+					c.isspace( ) or c in '/\\?#%' for c in file_id ):
 				raise ValueError( 'file_id must be a single file identifier.' )
 			self.file_id = file_id
 			self.headers = self.get_headers( )
-			self.response = requests.get( url=(f'{self.base_url.rstrip( "/" )}/files/{self.file_id}/content'),
+			self.response = requests.get(
+				url=(f'{self.base_url.rstrip( "/" )}/files/{self.file_id}/content'),
 				headers=self.headers, timeout=self.timeout, )
 			self.response.raise_for_status( )
 			self.file_content = self.response.content
 			return self.file_content
-		except Error:
-			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -2165,8 +2170,6 @@ class Files( Grok ):
 		"""
 		try:
 			return self.extract( file_id )
-		except Error:
-			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -2192,8 +2195,6 @@ class Files( Grok ):
 		"""
 		try:
 			return self.extract( file_id )
-		except Error:
-			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -2219,24 +2220,23 @@ class Files( Grok ):
 		"""
 		try:
 			throw_if( 'file_id', file_id )
-			if not isinstance( file_id, str ) or file_id in ( '.', '..' ) or any( c.isspace( ) or c in '/\\?#%' for c in file_id ):
+			if not isinstance( file_id, str ) or file_id in ('.', '..') or any(
+					c.isspace( ) or c in '/\\?#%' for c in file_id ):
 				raise ValueError( 'file_id must be a single file identifier.' )
 			self.file_id = file_id
 			self.headers = self.get_headers( )
-			self.response = requests.delete( url=(f'{self.base_url.rstrip( "/" )}/files/{self.file_id}'),
-				headers=self.headers, timeout=self.timeout, )
+			self.response = requests.delete(
+				url=(f'{self.base_url.rstrip( "/" )}/files/{self.file_id}'), headers=self.headers,
+				timeout=self.timeout, )
 			self.response.raise_for_status( )
 			if self.response.content:
 				self.metadata = self.response.json( )
 			else:
 				self.metadata = { 'id': self.file_id, 'deleted': True, 'object': 'file.deleted', }
-			
 			return { 'id': self.metadata.get( 'id', self.file_id, ),
 				'deleted': self.metadata.get( 'deleted', False, ),
 				'object': self.metadata.get( 'object', 'file.deleted', ),
 				'metadata': self.metadata, }
-		except Error:
-			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -2310,7 +2310,8 @@ class Files( Grok ):
 		"""
 		try:
 			throw_if( 'file_id', file_id )
-			if not isinstance( file_id, str ) or file_id in ( '.', '..' ) or any( c.isspace( ) or c in '/\\?#%' for c in file_id ):
+			if not isinstance( file_id, str ) or file_id in ('.', '..') or any(
+					c.isspace( ) or c in '/\\?#%' for c in file_id ):
 				raise ValueError( 'file_id must be a single file identifier.' )
 			throw_if( 'prompt', prompt )
 			if not isinstance( prompt, str ) or not isinstance( instruct, str ):
@@ -2342,16 +2343,15 @@ class Files( Grok ):
 			provider = Chat( )
 			provider.timeout = self.timeout
 			self.chat = provider.build_chat( model=self.model, temperature=self.temperature,
-				top_p=self.top_percent, frequency=self.frequency_penalty, presence=self.presence_penalty,
-				max_tokens=self.max_output_tokens, store=self.store_messages, include=self.include,
+				top_p=self.top_percent, frequency=self.frequency_penalty,
+				presence=self.presence_penalty, max_tokens=self.max_output_tokens,
+				store=self.store_messages, include=self.include,
 				previous_id=self.previous_response_id )
 			self.client = provider.client
 			self.chat_values = provider.chat_values
 			if self.instructions:
 				self.chat.append( system( self.instructions ) )
-			
 			self.chat.append( user( self.prompt, file( file_id=self.file_id, ), ) )
-			
 			if self.stream:
 				for response, chunk in self.chat.stream( ):
 					self.response = response
@@ -2359,21 +2359,16 @@ class Files( Grok ):
 					if not self.chunk_content:
 						continue
 					self.parts.append( self.chunk_content )
-					
 					if self.stream_handler is not None:
 						self.stream_handler( self.chunk_content )
-				
 				self.output_text = ''.join( self.parts )
 			else:
 				self.response = self.chat.sample( )
-
 			if self.response is None:
 				raise RuntimeError( 'xAI returned no file chat response.' )
-			self.previous_id = ( self.response.id or '' ) if self.store_messages else ''
+			self.previous_id = (self.response.id or '') if self.store_messages else ''
 			self.previous_response_id = self.previous_id
 			return self.output_text or self.get_output_text( )
-		except Error:
-			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -2416,8 +2411,6 @@ class Files( Grok ):
 		"""
 		try:
 			throw_if( 'query', query )
-			if not isinstance( query, str ):
-				raise TypeError( 'query must be text.' )
 			self.query_text = query
 			self.prompt = ('Answer the following question using the attached file. '
 			               'Base the answer on the file content and identify any '
@@ -2428,8 +2421,6 @@ class Files( Grok ):
 				temperature=temperature, top_p=top_p, frequency=frequency, presence=presence,
 				max_tokens=max_tokens, store=store, stream=stream, include=include,
 				previous_id=previous_id, stream_handler=stream_handler )
-		except Error:
-			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -2456,6 +2447,7 @@ class Files( Grok ):
 			Error: Raised after logging an invalid argument or operation failure.
 		"""
 		try:
+			throw_if( 'file_id', file_id )
 			if type( max_chars ) is not int or max_chars < 0:
 				raise ValueError( 'max_chars must be a nonnegative integer.' )
 			self.file_id = file_id
@@ -2483,8 +2475,6 @@ class Files( Grok ):
 				self.preview = self.content_text
 			
 			return { 'metadata': self.metadata, 'preview': self.preview, 'file_id': self.file_id, }
-		except Error:
-			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -2710,24 +2700,23 @@ class TTS( Grok ):
 				self.output_format_payload = { 'codec': self.codec, }
 			if self.codec not in self.format_options:
 				raise ValueError( 'Unsupported speech codec.' )
-			if self.sample_rate is not None and ( type( self.sample_rate ) is not int or self.sample_rate not in self.sample_rate_options ):
+			if self.sample_rate is not None and (
+					type( self.sample_rate ) is not int or self.sample_rate not in
+					self.sample_rate_options):
 				raise ValueError( 'Unsupported audio sample rate.' )
 			if self.codec == 'mp3' and self.bit_rate is not None:
 				if type( self.bit_rate ) is not int or self.bit_rate not in self.bit_rate_options:
 					raise ValueError( 'Unsupported MP3 bit rate.' )
 			if self.sample_rate is None:
 				self.sample_rate = 24000
-				
 			if self.bit_rate is None:
 				self.bit_rate = 128000
-
 			self.output_format_payload[ 'codec' ] = self.codec
 			self.output_format_payload[ 'sample_rate' ] = self.sample_rate
 			if self.codec == 'mp3':
 				self.output_format_payload[ 'bit_rate' ] = self.bit_rate
 			else:
 				self.output_format_payload.pop( 'bit_rate', None, )
-			
 			return self.output_format_payload
 		except Exception as e:
 			exception = Error( e )
@@ -2821,17 +2810,21 @@ class TTS( Grok ):
 			throw_if( 'voice_id', voice_id )
 			if not isinstance( text, str ) or len( text ) > 60000:
 				raise ValueError( 'text must contain at most 60000 characters.' )
-			if not isinstance( language, str ) or language.casefold( ) not in ( code.casefold( ) for code in self.language_options ):
+			if not isinstance( language, str ) or language.casefold( ) not in (code.casefold( ) for
+			code in self.language_options):
 				raise ValueError( 'Select a supported speech language or auto.' )
 			if not isinstance( voice_id, str ) or any( c.isspace( ) for c in voice_id ):
 				raise ValueError( 'Expected a built-in or custom voice identifier.' )
-			if type( speed ) not in ( int, float ) or not 0.7 <= speed <= 1.5:
+			if type( speed ) not in (int, float) or not 0.7 <= speed <= 1.5:
 				raise ValueError( 'speed must be between 0.7 and 1.5.' )
-			if type( optimize_streaming_latency ) is not int or optimize_streaming_latency not in ( 0, 1, 2 ):
+			if type( optimize_streaming_latency ) is not int or optimize_streaming_latency not in (
+					0, 1, 2):
 				raise ValueError( 'optimize_streaming_latency must be 0, 1 or 2.' )
-			if not isinstance( text_normalization, bool ) or not isinstance( with_timestamps, bool ):
+			if not isinstance( text_normalization, bool ) or not isinstance( with_timestamps,
+					bool ):
 				raise TypeError( 'text_normalization and with_timestamps must be booleans.' )
-			if not isinstance( filepath, ( str, Path ) ) or not isinstance( audio_path, ( str, Path ) ):
+			if not isinstance( filepath, (str, Path) ) or not isinstance( audio_path, (str,
+				Path) ):
 				raise TypeError( 'Expected a local speech output path.' )
 			self.response = None
 			self.audio = b''
@@ -2868,8 +2861,6 @@ class TTS( Grok ):
 					target.write( self.audio )
 			
 			return self.audio
-		except Error:
-			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -3067,8 +3058,6 @@ class Translation( Grok ):
 			self.audio_path = self.transcriber.audio_path
 			self.suffix = self.transcriber.suffix
 			return self.mime_type
-		except Error:
-			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -3126,8 +3115,6 @@ class Translation( Grok ):
 			self.words = self.transcriber.words
 			self.params = self.transcriber.params
 			return self.transcript
-		except Error:
-			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -3216,8 +3203,6 @@ class Translation( Grok ):
 			self.translation = self.get_output_text( )
 			throw_if( 'translation', self.translation )
 			return self.translation
-		except Error:
-			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -3510,9 +3495,9 @@ class Transcription( Grok ):
 				self.transcript = self.response.text
 				self.result = { 'text': self.transcript, 'language': self.language,
 					'duration': self.duration, 'words': self.words, 'channels': self.channels, }
-			
 			if self.multichannel and not self.transcript and self.channels:
-				self.transcript = '\n'.join( channel[ 'text' ] for channel in self.channels if channel.get( 'text' ) )
+				self.transcript = '\n'.join(
+					channel[ 'text' ] for channel in self.channels if channel.get( 'text' ) )
 			throw_if( 'transcript', self.transcript )
 			return self.transcript
 		except Exception as e:
@@ -3798,8 +3783,9 @@ class Collections( Grok ):
 				raise TypeError( 'store_id must be a collection label or identifier.' )
 			self.store_id = store_id
 			self.collection_id = self.collections.get( self.store_id, self.store_id )
-			if self.collection_id in ( '.', '..' ) or any( c.isspace( ) or c in '/\\?#%' for c in self.collection_id ):
-				raise ValueError( 'Expected a configured label or a single collection identifier.' )
+			if self.collection_id in ('.', '..') or any(
+					c.isspace( ) or c in '/\\?#%' for c in self.collection_id ):
+				raise ValueError( 'Expected a configured label or a collection identifier.' )
 			return self.collection_id
 		except Exception as e:
 			exception = Error( e )
@@ -3891,11 +3877,13 @@ class Collections( Grok ):
 		try:
 			throw_if( 'method', method )
 			throw_if( 'path', path )
-			if method not in ( 'GET', 'POST', 'PUT', 'PATCH', 'DELETE' ):
+			if method not in ('GET', 'POST', 'PUT', 'PATCH', 'DELETE'):
 				raise ValueError( 'Unsupported collection management method.' )
-			if not isinstance( path, str ) or ( path != '/collections' and not path.startswith( '/collections/' ) ):
+			if not isinstance( path, str ) or (
+					path != '/collections' and not path.startswith( '/collections/' )):
 				raise ValueError( 'Expected a collection management path.' )
-			if any( part in ( '', '.', '..' ) for part in path[ 1: ].split( '/' ) ) or any( c in path for c in '\\?#%' ):
+			if any( part in ('', '.', '..') for part in path[ 1: ].split( '/' ) ) or any(
+					c in path for c in '\\?#%' ):
 				raise ValueError( 'Invalid collection management path.' )
 			if params is not None and not isinstance( params, dict ):
 				raise TypeError( 'params must be a dictionary.' )
@@ -3915,7 +3903,6 @@ class Collections( Grok ):
 				params=self.params if self.params else None,
 				json=self.payload if self.payload else None, timeout=self.timeout, )
 			self.response.raise_for_status( )
-			
 			if not self.response.content:
 				self.result = { }
 				return self.result
@@ -4005,8 +3992,6 @@ class Collections( Grok ):
 					self.collections[ label ] = item[ 'id' ]
 			
 			return self.results
-		except Error:
-			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -4078,8 +4063,6 @@ class Collections( Grok ):
 				self.collections[ self.name ] = self.collection_id
 			
 			return self.result
-		except Error:
-			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -4126,7 +4109,6 @@ class Collections( Grok ):
 			self.filter = filter
 			self.team_id = team_id
 			self.params = { 'limit': self.limit, 'order': self.order, 'sort_by': self.sort_by, }
-			
 			if self.pagination_token:
 				self.params[ 'pagination_token' ] = self.pagination_token
 			
@@ -4139,8 +4121,6 @@ class Collections( Grok ):
 			self.result = self.execute_management_request( 'GET', '/collections',
 				params=self.params, )
 			return self.normalize_collection_list( self.result )
-		except Error:
-			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -4169,15 +4149,12 @@ class Collections( Grok ):
 			self.get_collection_id( store_id )
 			self.team_id = team_id
 			self.params = { }
-			
 			if self.team_id != '':
 				self.params[ 'team_id' ] = self.team_id
 			
 			self.result = self.execute_management_request( 'GET',
 				f'/collections/{self.collection_id}', params=self.params, )
 			return self.normalize_collection( self.result )
-		except Error:
-			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -4229,8 +4206,6 @@ class Collections( Grok ):
 				self.collections[ self.name ] = self.collection_id
 			
 			return self.result
-		except Error:
-			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -4270,8 +4245,6 @@ class Collections( Grok ):
 					del self.collections[ label ]
 			
 			return True
-		except Error:
-			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -4302,7 +4275,8 @@ class Collections( Grok ):
 		try:
 			self.get_collection_id( store_id )
 			throw_if( 'file_id', file_id )
-			if not isinstance( file_id, str ) or file_id in ( '.', '..' ) or any( c.isspace( ) or c in '/\\?#%' for c in file_id ):
+			if not isinstance( file_id, str ) or file_id in ('.', '..') or any(
+					c.isspace( ) or c in '/\\?#%' for c in file_id ):
 				raise ValueError( 'Expected a single file identifier.' )
 			self.file_id = file_id
 			if fields is not None and not isinstance( fields, dict ):
@@ -4311,13 +4285,10 @@ class Collections( Grok ):
 			self.payload = { }
 			if self.fields:
 				self.payload[ 'fields' ] = self.fields
-			
 			self.result = self.execute_management_request( 'POST',
 				(f'/collections/{self.collection_id}/'
 				 f'documents/{self.file_id}'), payload=self.payload, )
 			return self.result
-		except Error:
-			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -4381,8 +4352,6 @@ class Collections( Grok ):
 				 f'documents'), params=self.params, )
 			self.next_token = self.result.get( 'pagination_token' ) or ''
 			return self.result.get( 'documents', [ ], ) or [ ]
-		except Error:
-			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -4411,21 +4380,18 @@ class Collections( Grok ):
 		try:
 			self.get_collection_id( store_id )
 			throw_if( 'file_id', file_id )
-			if not isinstance( file_id, str ) or file_id in ( '.', '..' ) or any( c.isspace( ) or c in '/\\?#%' for c in file_id ):
+			if not isinstance( file_id, str ) or file_id in ('.', '..') or any(
+					c.isspace( ) or c in '/\\?#%' for c in file_id ):
 				raise ValueError( 'Expected a single file identifier.' )
 			self.file_id = file_id
 			self.team_id = team_id
 			self.params = { }
-			
 			if self.team_id != '':
 				self.params[ 'team_id' ] = self.team_id
-			
 			self.result = self.execute_management_request( 'GET',
 				(f'/collections/{self.collection_id}/'
 				 f'documents/{self.file_id}'), params=self.params, )
 			return self.result
-		except Error:
-			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -4454,21 +4420,18 @@ class Collections( Grok ):
 		try:
 			self.get_collection_id( store_id )
 			throw_if( 'file_id', file_id )
-			if not isinstance( file_id, str ) or file_id in ( '.', '..' ) or any( c.isspace( ) or c in '/\\?#%' for c in file_id ):
+			if not isinstance( file_id, str ) or file_id in ('.', '..') or any(
+					c.isspace( ) or c in '/\\?#%' for c in file_id ):
 				raise ValueError( 'Expected a single file identifier.' )
 			self.file_id = file_id
 			self.team_id = team_id
 			self.params = { }
-			
 			if self.team_id != '':
 				self.params[ 'team_id' ] = self.team_id
-			
 			self.result = self.execute_management_request( 'PATCH',
 				(f'/collections/{self.collection_id}/'
 				 f'documents/{self.file_id}'), params=self.params, )
 			return self.result
-		except Error:
-			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -4498,21 +4461,17 @@ class Collections( Grok ):
 		try:
 			self.get_collection_id( store_id )
 			throw_if( 'file_id', file_id )
-			if not isinstance( file_id, str ) or file_id in ( '.', '..' ) or any( c.isspace( ) or c in '/\\?#%' for c in file_id ):
+			if not isinstance( file_id, str ) or file_id in ('.', '..') or any(
+					c.isspace( ) or c in '/\\?#%' for c in file_id ):
 				raise ValueError( 'Expected a single file identifier.' )
 			self.file_id = file_id
 			self.team_id = team_id
 			self.params = { }
-			
 			if self.team_id != '':
 				self.params[ 'team_id' ] = self.team_id
-			
-			self.execute_management_request( 'DELETE', (f'/collections/{self.collection_id}/'
-			                                            f'documents/{self.file_id}'),
-				params=self.params, )
+			self.execute_management_request( 'DELETE',
+				f'/collections/{self.collection_id}/documents/{self.file_id}', params=self.params )
 			return True
-		except Error:
-			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -4546,21 +4505,18 @@ class Collections( Grok ):
 				raise TypeError( 'file_ids must be a list.' )
 			for identifier in file_ids:
 				throw_if( 'file_id', identifier )
-				if not isinstance( identifier, str ) or any( c.isspace( ) or c in '/\\?#%' for c in identifier ):
+				if not isinstance( identifier, str ) or any(
+						c.isspace( ) or c in '/\\?#%' for c in identifier ):
 					raise ValueError( 'Expected a list of file identifiers.' )
 			self.file_ids = file_ids
 			self.team_id = team_id
 			self.params = { 'file_ids': self.file_ids, }
-			
 			if self.team_id != '':
 				self.params[ 'team_id' ] = self.team_id
-			
 			self.result = self.execute_management_request( 'GET',
 				(f'/collections/{self.collection_id}/'
 				 f'documents:batchGet'), params=self.params, )
 			return self.result.get( 'documents', [ ], ) or [ ]
-		except Error:
-			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -4590,18 +4546,18 @@ class Collections( Grok ):
 			throw_if( 'prompt', prompt )
 			self.get_collection_id( store_id )
 			if filter != '':
-				raise NotImplementedError( 'The xAI SDK does not support filtered collection searches.' )
+				raise NotImplementedError(
+					'The xAI SDK does not support filtered collection searches.' )
 			if not isinstance( prompt, str ):
 				raise TypeError( 'prompt must be text.' )
 			self.prompt = prompt
 			self.collection_ids = [ self.collection_id ]
 			self.filter = filter
-			self.client = Client( api_key=self.api_key, management_api_key=self.management_key, timeout=self.timeout )
+			self.client = Client( api_key=self.api_key, management_api_key=self.management_key,
+				timeout=self.timeout )
 			self.request = { 'query': self.prompt, 'collection_ids': self.collection_ids }
 			self.response = self.client.collections.search( **self.request )
 			return self.response
-		except Error:
-			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -4633,7 +4589,8 @@ class Collections( Grok ):
 			self.get_collection_id( store_id )
 			throw_if( 'model', model )
 			if filter != '':
-				raise NotImplementedError( 'The xAI SDK does not support filtered collection searches.' )
+				raise NotImplementedError(
+					'The xAI SDK does not support filtered collection searches.' )
 			if not isinstance( prompt, str ):
 				raise TypeError( 'prompt must be text.' )
 			self.prompt = prompt
@@ -4642,14 +4599,14 @@ class Collections( Grok ):
 			self.model = model
 			self.filter = filter
 			self.collection_ids = [ self.collection_id, ]
-			self.client = Client( api_key=self.api_key, management_api_key=self.management_key, timeout=self.timeout )
+			self.client = Client( api_key=self.api_key, management_api_key=self.management_key,
+				timeout=self.timeout )
 			self.tool_settings = { 'collection_ids': self.collection_ids }
-			self.chat = self.client.chat.create( model=self.model, tools=[ collections_search( **self.tool_settings ) ] )
+			self.chat = self.client.chat.create( model=self.model,
+				tools=[ collections_search( **self.tool_settings ) ] )
 			self.chat.append( user( self.prompt ) )
 			self.response = self.chat.sample( )
 			return self.get_text_output( self.response )
-		except Error:
-			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -4682,7 +4639,7 @@ class Collections( Grok ):
 			throw_if( 'store_ids', store_ids )
 			throw_if( 'model', model )
 			if filter != '':
-				raise NotImplementedError( 'The xAI SDK does not support filtered collection searches.' )
+				raise NotImplementedError( 'SDK does not support filtered collection searches.' )
 			if not isinstance( prompt, str ):
 				raise TypeError( 'prompt must be text.' )
 			self.prompt = prompt
@@ -4694,14 +4651,14 @@ class Collections( Grok ):
 			if not isinstance( self.store_ids, list ):
 				raise TypeError( 'store_ids must be a list of collection identifiers or labels.' )
 			self.collection_ids = [ self.get_collection_id( item ) for item in self.store_ids ]
-			self.client = Client( api_key=self.api_key, management_api_key=self.management_key, timeout=self.timeout )
+			self.client = Client( api_key=self.api_key, management_api_key=self.management_key,
+				timeout=self.timeout )
 			self.tool_settings = { 'collection_ids': self.collection_ids }
-			self.chat = self.client.chat.create( model=self.model, tools=[ collections_search( **self.tool_settings ) ] )
+			self.chat = self.client.chat.create( model=self.model,
+				tools=[ collections_search( **self.tool_settings ) ] )
 			self.chat.append( user( self.prompt ) )
 			self.response = self.chat.sample( )
 			return self.get_text_output( self.response )
-		except Error:
-			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'grok'
@@ -4725,8 +4682,8 @@ class Collections( Grok ):
 			'store_ids', 'chat', 'collection_data', 'fields', 'method', 'resource_path',
 			'results', 'output_text', 'tool_settings',
 			'collection_id', 'collection_ids', 'request', 'response', 'result', 'params',
-			'payload',
-			'headers', 'team_id', 'limit', 'order', 'sort_by', 'pagination_token', 'next_token',
+			'payload', 'headers', 'team_id', 'limit', 'order', 'sort_by',
+			'pagination_token', 'next_token',
 			'filter', 'collections', 'documents', 'model_options', 'order_options',
 			'collection_sort_options', 'document_sort_options', 'get_collection_id',
 			'get_collection_name', 'build_management_headers', 'execute_management_request',

@@ -2,7 +2,6 @@
 <project version="4">
   <component name="ProjectModuleManager">
     <modules>
-      <module fileurl="file://$PROJECT_DIR$/.idea/donger.iml" filepath="$PROJECT_DIR$/.idea/donger.iml" />
       <module fileurl="file://$PROJECT_DIR$/.idea/donger-py.iml" filepath="$PROJECT_DIR$/.idea/donger-py.iml" />
     </modules>
   </component>
