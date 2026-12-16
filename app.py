@@ -4030,7 +4030,7 @@ def render_provider_keys( ) -> None:
 
 initialize_database( )
 embedder = load_embedder( )
-AVATARS = { 'user': cfg.ANALYST, 'assistant': cfg.DONGER, }
+AVATARS = { 'user': cfg.ANALYST, 'assistant': cfg.QUAZAR, }
 st.set_page_config( page_title=cfg.APP_TITLE, layout='wide', page_icon=cfg.FAVICON,
 	initial_sidebar_state='collapsed', )
 
